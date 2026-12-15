@@ -22,6 +22,7 @@ pub struct LoginViewState {
     pub qr_modules: Option<(usize, Vec<bool>)>,
     pub status_text: String,
     pub detected_steam_account: Option<String>,
+    pub detected_steam_library: Option<String>,
 }
 
 /// Renders the flat Steam login card with Credentials/QR tabs, QR matrix, and status feedback.
@@ -253,6 +254,18 @@ pub fn render_login_view(
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
                 .child(SharedString::from(state.status_text.clone())),
+        );
+    }
+
+    if let Some(lib_info) = &state.detected_steam_library {
+        card = card.child(
+            div()
+                .p(px(8.0))
+                .rounded(px(4.0))
+                .bg(rgb(colors.bg_input))
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .child(SharedString::from(lib_info.clone())),
         );
     }
 
