@@ -1,8 +1,10 @@
 pub mod actions;
 pub mod artwork;
 pub mod components;
+pub mod controller;
 pub mod focus_nav;
 pub mod icons;
 pub mod menus;
+pub mod sound;
 pub mod theme;
 pub mod views;

@@ -35,6 +35,10 @@ impl WebViewRouter {
         self.host.open(url);
     }
 
+    pub fn open_url(&mut self, url: &str) {
+        self.host.open(url);
+    }
+
     pub fn close(&mut self) {
         self.host.close();
     }

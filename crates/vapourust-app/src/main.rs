@@ -14,10 +14,13 @@ use steam_local::library::LocalLibraryIndex;
 use steam_social::chat::{ChatAttachment, ChatEngine};
 use steam_social::friends::FriendsRoster;
 use tracing_subscriber::EnvFilter;
-use vapourust_ui::actions::{NavTab, OnAction, UiAction};
+use vapourust_ui::actions::{GameWebRoute, NavTab, OnAction, UiAction};
 use vapourust_ui::artwork::resolve_game_artwork;
+use vapourust_ui::components::render_notice_modal;
+use vapourust_ui::controller::has_connected_controller;
 use vapourust_ui::icons::{icon_svg, IconId};
 use vapourust_ui::menus::{render_menu_overlay, MenuAction, MenuId, MenuState};
+use vapourust_ui::sound::{SoundPlayer, UiSound};
 use vapourust_ui::theme::{Theme, ThemeId};
 use vapourust_ui::views::deck_mode::{render_deck_mode, DeckModeState, DeckPage, DeckTab};
 use vapourust_ui::views::friends::{render_friends_view, FriendsViewState};
@@ -46,6 +49,10 @@ struct VapourustShell {
     show_login: bool,
     user_status: String,
     status_toast: Option<String>,
+    notice: Option<(String, String)>,
+    controller_connected: bool,
+    deck_sort_alpha: bool,
+    sound: SoundPlayer,
     webview: webview_router::WebViewRouter,
 }
 
@@ -63,6 +70,7 @@ impl VapourustShell {
             active_theme: config.theme_id.clone(),
             ..Default::default()
         };
+        let ui_sounds_enabled = settings.ui_sounds_enabled;
 
         Self {
             paths,
@@ -82,6 +90,10 @@ impl VapourustShell {
             show_login: false,
             user_status: "Online".to_string(),
             status_toast: None,
+            notice: None,
+            controller_connected: has_connected_controller(),
+            deck_sort_alpha: true,
+            sound: SoundPlayer::new(ui_sounds_enabled),
             webview: webview_router::WebViewRouter::default(),
         }
     }
@@ -104,6 +116,7 @@ impl VapourustShell {
     fn handle_action(&mut self, action: UiAction, _window: &mut Window, cx: &mut Context<Self>) {
         match action {
             UiAction::SetNav(tab) => {
+                self.sound.play(UiSound::Nav);
                 self.nav = tab;
                 self.show_settings = false;
                 self.show_login = false;
@@ -111,31 +124,39 @@ impl VapourustShell {
                 self.webview.open_for_nav(tab);
             }
             UiAction::ToggleMode => {
+                self.sound.play(UiSound::Confirm);
                 self.menus.close();
+                self.deck_mode.steam_menu_open = false;
+                self.deck_mode.quick_access_open = false;
                 self.toggle_mode();
             }
             UiAction::OpenSettings => {
+                self.sound.play(UiSound::DrawerOpen);
                 self.show_settings = true;
                 self.show_login = false;
                 self.menus.close();
                 self.webview.close();
             }
             UiAction::CloseSettings => {
+                self.sound.play(UiSound::Back);
                 self.show_settings = false;
                 if self.config.mode == AppMode::Deck {
                     self.deck_mode.page = DeckPage::Library;
                 }
             }
             UiAction::OpenLogin => {
+                self.sound.play(UiSound::DrawerOpen);
                 self.show_login = true;
                 self.show_settings = false;
                 self.menus.close();
                 self.webview.close();
             }
             UiAction::CloseLogin => {
+                self.sound.play(UiSound::Back);
                 self.show_login = false;
             }
             UiAction::OpenMenu(menu_id, app_id) => {
+                self.sound.play(UiSound::Nav);
                 if self.menus.is_open(menu_id) && self.menus.context_app_id == app_id {
                     self.menus.close();
                 } else {
@@ -143,68 +164,139 @@ impl VapourustShell {
                 }
             }
             UiAction::CloseMenu => {
+                self.sound.play(UiSound::Back);
                 self.menus.close();
+            }
+            UiAction::ShowNotice { title, reason } => {
+                self.sound.play(UiSound::Notice);
+                self.menus.close();
+                self.deck_mode.steam_menu_open = false;
+                self.deck_mode.quick_access_open = false;
+                self.notice = Some((title, reason));
+            }
+            UiAction::DismissNotice => {
+                self.sound.play(UiSound::Back);
+                self.notice = None;
+            }
+            UiAction::NavigateBack => {
+                self.sound.play(UiSound::Back);
+                if self.notice.is_some() {
+                    self.notice = None;
+                } else if self.deck_mode.steam_menu_open {
+                    self.deck_mode.steam_menu_open = false;
+                } else if self.deck_mode.quick_access_open {
+                    self.deck_mode.quick_access_open = false;
+                } else if self.config.mode == AppMode::Deck {
+                    self.deck_mode.page = match self.deck_mode.page {
+                        DeckPage::GameDetail(_) => DeckPage::Library,
+                        DeckPage::Settings | DeckPage::Friends | DeckPage::Downloads => {
+                            DeckPage::Library
+                        }
+                        DeckPage::Library | DeckPage::Home => DeckPage::Home,
+                    };
+                } else if self.show_settings {
+                    self.show_settings = false;
+                } else if self.show_login {
+                    self.show_login = false;
+                } else {
+                    self.nav = NavTab::Library;
+                    self.webview.close();
+                }
             }
             UiAction::ExecuteMenuAction(menu_action) => {
                 self.menus.close();
                 match menu_action {
-                    MenuAction::OpenSettings => self.show_settings = true,
-                    MenuAction::SwitchToDeckMode => self.toggle_mode(),
-                    MenuAction::OpenLogin => self.show_login = true,
+                    MenuAction::OpenSettings => {
+                        self.sound.play(UiSound::DrawerOpen);
+                        self.show_settings = true;
+                    }
+                    MenuAction::SwitchToDeckMode => {
+                        self.sound.play(UiSound::Confirm);
+                        self.toggle_mode();
+                    }
+                    MenuAction::OpenLogin => {
+                        self.sound.play(UiSound::DrawerOpen);
+                        self.show_login = true;
+                    }
                     MenuAction::ExitApp => cx.quit(),
                     MenuAction::OpenLibrary => {
+                        self.sound.play(UiSound::Nav);
                         self.nav = NavTab::Library;
                         self.show_settings = false;
+                        self.webview.close();
                     }
                     MenuAction::OpenFriends => {
+                        self.sound.play(UiSound::Nav);
                         self.nav = NavTab::Friends;
                         self.show_settings = false;
+                        self.webview.close();
                     }
                     MenuAction::OpenDownloads => {
+                        self.sound.play(UiSound::Nav);
                         self.nav = NavTab::Downloads;
                         self.show_settings = false;
+                        self.webview.close();
                     }
                     MenuAction::OpenStore => {
+                        self.sound.play(UiSound::Nav);
                         self.nav = NavTab::Store;
                         self.show_settings = false;
+                        self.webview.open_for_nav(NavTab::Store);
                     }
                     MenuAction::OpenCommunity => {
+                        self.sound.play(UiSound::Nav);
                         self.nav = NavTab::Community;
                         self.show_settings = false;
+                        self.webview.open_for_nav(NavTab::Community);
                     }
                     MenuAction::OpenProfile => {
+                        self.sound.play(UiSound::Nav);
                         self.nav = NavTab::Profile;
                         self.show_settings = false;
+                        self.webview.open_for_nav(NavTab::Profile);
                     }
                     MenuAction::SetUserStatus(status) => {
+                        self.sound.play(UiSound::Confirm);
                         self.user_status = status.clone();
                         self.status_toast = Some(format!("Status: {status}"));
                     }
                     MenuAction::LaunchGame(app_id) => {
-                        self.status_toast =
-                            Some(format!("Launch requested: app {app_id} (Stage 06)"));
+                        self.sound.play(UiSound::Notice);
+                        self.notice = Some((
+                            "Launch Game (Stage 06)".to_string(),
+                            format!("Launching app {app_id} via Proton/native runtime is scheduled for Stage 06 (`steam-launch`)."),
+                        ));
                     }
                     MenuAction::AddToFavorites(app_id) => {
+                        self.sound.play(UiSound::Confirm);
                         if let Some(g) = self.library.games.iter_mut().find(|g| g.app_id == app_id)
                         {
                             g.favorite = true;
                         }
                     }
                     MenuAction::RemoveFromFavorites(app_id) => {
+                        self.sound.play(UiSound::Nav);
                         if let Some(g) = self.library.games.iter_mut().find(|g| g.app_id == app_id)
                         {
                             g.favorite = false;
                         }
                     }
                     MenuAction::BrowseLocalFiles(app_id) => {
-                        self.status_toast =
-                            Some(format!("Browse local files: app {app_id} (Stage 06)"));
+                        self.sound.play(UiSound::Notice);
+                        self.notice = Some((
+                            "Local Files (Stage 06)".to_string(),
+                            format!("Opening local install folder for app {app_id} will be wired in Stage 06 storage management."),
+                        ));
                     }
                     MenuAction::UninstallGame(app_id) => {
-                        self.status_toast =
-                            Some(format!("Uninstall requested: app {app_id} (Stage 06)"));
+                        self.sound.play(UiSound::Notice);
+                        self.notice = Some((
+                            "Uninstall Game (Stage 06)".to_string(),
+                            format!("Uninstalling app {app_id} safely from SteamLibrary is scheduled for Stage 06."),
+                        ));
                     }
                     MenuAction::AttachImage => {
+                        self.sound.play(UiSound::Confirm);
                         if let Some(friend) = self.roster.friends.get(self.friends.selected_idx) {
                             self.chat.send_message(
                                 friend.steam_id,
@@ -222,7 +314,11 @@ impl VapourustShell {
                         }
                     }
                     other => {
-                        self.status_toast = Some(format!("Action: {other:?}"));
+                        self.sound.play(UiSound::Notice);
+                        self.notice = Some((
+                            format!("{other:?}"),
+                            "This menu action is currently a UI stub and requires live Steam backend integration.".to_string(),
+                        ));
                     }
                 }
             }
@@ -230,46 +326,80 @@ impl VapourustShell {
                 cx.quit();
             }
             UiAction::SelectGame(app_id) => {
+                self.sound.play(UiSound::Nav);
                 self.library.selected_app_id = app_id;
                 self.game_detail.show_review_modal = false;
                 self.game_detail.show_achievements_modal = false;
             }
             UiAction::SetLibraryFilter(filter) => {
+                self.sound.play(UiSound::Nav);
                 self.library.filter = filter;
             }
             UiAction::ToggleFavorite(app_id) => {
+                self.sound.play(UiSound::Confirm);
                 if let Some(g) = self.library.games.iter_mut().find(|g| g.app_id == app_id) {
                     g.favorite = !g.favorite;
                 }
             }
-            UiAction::SetGameDetailTab(tab) => {
-                self.game_detail.active_tab = tab;
+            UiAction::OpenGameWebUrl(app_id, route) => {
+                self.sound.play(UiSound::Confirm);
+                let url = route.url_for_app(app_id);
+                self.webview.open_url(&url);
+                if self.config.mode == AppMode::Deck {
+                    self.config.mode = AppMode::Desktop;
+                }
+                self.nav = match route {
+                    GameWebRoute::StorePage => NavTab::Store,
+                    GameWebRoute::CommunityHub
+                    | GameWebRoute::Discussions
+                    | GameWebRoute::Guides
+                    | GameWebRoute::Support => NavTab::Community,
+                };
+                self.show_settings = false;
+                self.show_login = false;
             }
             UiAction::ToggleReviewModal(open) => {
+                self.sound.play(if open {
+                    UiSound::DrawerOpen
+                } else {
+                    UiSound::Back
+                });
                 self.game_detail.show_review_modal = open;
                 if open {
                     self.game_detail.show_achievements_modal = false;
                 }
             }
             UiAction::ToggleAchievementsModal(open) => {
+                self.sound.play(if open {
+                    UiSound::DrawerOpen
+                } else {
+                    UiSound::Back
+                });
                 self.game_detail.show_achievements_modal = open;
                 if open {
                     self.game_detail.show_review_modal = false;
                 }
             }
             UiAction::LaunchGame(app_id) => {
-                self.status_toast = Some(format!("Launch requested: app {app_id} (Stage 06)"));
+                self.sound.play(UiSound::Notice);
+                self.notice = Some((
+                    "Launch Game (Stage 06)".to_string(),
+                    format!("Launching app {app_id} via Proton/native runtime is scheduled for Stage 06 (`steam-launch`)."),
+                ));
             }
             UiAction::SetDeckPage(page) => {
+                self.sound.play(UiSound::Nav);
                 self.deck_mode.page = page;
                 self.deck_mode.steam_menu_open = false;
                 self.deck_mode.quick_access_open = false;
             }
             UiAction::SetDeckTab(tab) => {
+                self.sound.play(UiSound::Nav);
                 self.deck_mode.active_tab = tab;
                 self.deck_mode.page = DeckPage::Library;
             }
             UiAction::CycleDeckTab(delta) => {
+                self.sound.play(UiSound::Nav);
                 let all = DeckTab::ALL;
                 let cur = all
                     .iter()
@@ -283,64 +413,125 @@ impl VapourustShell {
                 self.deck_mode.active_tab = all[next];
                 self.deck_mode.page = DeckPage::Library;
             }
+            UiAction::CycleDeckFilter => {
+                self.sound.play(UiSound::Nav);
+                let all = DeckTab::ALL;
+                let cur = all
+                    .iter()
+                    .position(|t| *t == self.deck_mode.active_tab)
+                    .unwrap_or(0);
+                self.deck_mode.active_tab = all[(cur + 1) % all.len()];
+                self.deck_mode.page = DeckPage::Library;
+            }
+            UiAction::CycleDeckSort => {
+                self.sound.play(UiSound::Nav);
+                self.deck_sort_alpha = !self.deck_sort_alpha;
+                if self.deck_sort_alpha {
+                    self.library
+                        .games
+                        .sort_by_key(|g| (is_utility_tool(&g.name), g.name.to_lowercase()));
+                    self.status_toast = Some("Sorted: A-Z".to_string());
+                } else {
+                    self.library
+                        .games
+                        .sort_by_key(|a| std::cmp::Reverse(a.app_id));
+                    self.status_toast = Some("Sorted: App ID".to_string());
+                }
+            }
             UiAction::ToggleSteamMenu => {
                 self.deck_mode.steam_menu_open = !self.deck_mode.steam_menu_open;
+                self.sound.play(if self.deck_mode.steam_menu_open {
+                    UiSound::DrawerOpen
+                } else {
+                    UiSound::DrawerClose
+                });
                 if self.deck_mode.steam_menu_open {
                     self.deck_mode.quick_access_open = false;
                 }
             }
             UiAction::CloseSteamMenu => {
+                self.sound.play(UiSound::DrawerClose);
                 self.deck_mode.steam_menu_open = false;
             }
             UiAction::ToggleQuickAccess => {
                 self.deck_mode.quick_access_open = !self.deck_mode.quick_access_open;
+                self.sound.play(if self.deck_mode.quick_access_open {
+                    UiSound::DrawerOpen
+                } else {
+                    UiSound::DrawerClose
+                });
                 if self.deck_mode.quick_access_open {
                     self.deck_mode.steam_menu_open = false;
                 }
             }
             UiAction::CloseQuickAccess => {
+                self.sound.play(UiSound::DrawerClose);
                 self.deck_mode.quick_access_open = false;
             }
             UiAction::SetQuickAccessTab(tab) => {
+                self.sound.play(UiSound::Nav);
                 self.deck_mode.quick_access_tab = tab;
             }
             UiAction::FocusDeckIndex(idx) => {
+                self.sound.play(UiSound::Nav);
                 self.deck_mode.focus.focused_index = idx;
             }
             UiAction::SetDeckHomeFeed(feed) => {
+                self.sound.play(UiSound::Nav);
                 self.deck_mode.home_feed = feed;
             }
             UiAction::SetSettingsSection(section) => {
+                self.sound.play(UiSound::Nav);
                 self.settings.active_section = section;
             }
             UiAction::SetTheme(id) => {
+                self.sound.play(UiSound::Confirm);
                 self.set_theme(id);
             }
             UiAction::ToggleAppendNicknames => {
+                self.sound.play(UiSound::Confirm);
                 self.settings.append_nicknames = !self.settings.append_nicknames;
             }
             UiAction::SetChatFontSize(idx) => {
+                self.sound.play(UiSound::Nav);
                 self.settings.chat_font_size_idx = idx;
             }
             UiAction::SetUiScale(val) => {
                 self.settings.ui_scale_0_to_1 = val.clamp(0.0, 1.0);
             }
             UiAction::ToggleHighContrast => {
+                self.sound.play(UiSound::Confirm);
                 self.settings.high_contrast = !self.settings.high_contrast;
             }
             UiAction::ToggleReduceMotion => {
+                self.sound.play(UiSound::Confirm);
                 self.settings.reduce_motion = !self.settings.reduce_motion;
             }
+            UiAction::ToggleUiSounds => {
+                self.settings.ui_sounds_enabled = !self.settings.ui_sounds_enabled;
+                self.sound.enabled = self.settings.ui_sounds_enabled;
+                if self.sound.enabled {
+                    self.sound.play(UiSound::Confirm);
+                }
+            }
+            UiAction::ToggleControllerGlyphsPreview => {
+                self.sound.play(UiSound::Confirm);
+                self.settings.preview_controller_glyphs = !self.settings.preview_controller_glyphs;
+            }
             UiAction::SetFpsCorner(idx) => {
+                self.sound.play(UiSound::Nav);
                 self.settings.fps_corner = idx;
             }
             UiAction::SelectDrive(idx) => {
+                self.sound.play(UiSound::Nav);
                 self.settings.selected_drive = idx;
             }
             UiAction::SelectFriend(idx) => {
+                self.sound.play(UiSound::Nav);
                 self.friends.selected_idx = idx;
             }
             UiAction::SendQuickMessage(msg) => {
+                self.sound.play(UiSound::Confirm);
                 if let Some(friend) = self.roster.friends.get(self.friends.selected_idx) {
                     self.chat.send_message(
                         friend.steam_id,
@@ -354,6 +545,7 @@ impl VapourustShell {
                     .push((self.roster.my_persona_name.clone(), msg));
             }
             UiAction::SetLoginMode(mode) => {
+                self.sound.play(UiSound::Nav);
                 self.login.mode = mode;
                 if mode == LoginMode::QrCode && self.login.qr_modules.is_none() {
                     self.login.qr_modules = Some(demo_qr_matrix());
@@ -361,10 +553,12 @@ impl VapourustShell {
                 }
             }
             UiAction::TriggerDemoQr => {
+                self.sound.play(UiSound::Confirm);
                 self.login.qr_modules = Some(demo_qr_matrix());
                 self.login.status_text = "Demo QR refreshed (offline mode).".to_string();
             }
             UiAction::SubmitDemoLogin => {
+                self.sound.play(UiSound::Confirm);
                 self.login.status_text = "Signed in as dasher (offline demo session).".to_string();
             }
         }
@@ -451,7 +645,8 @@ impl Render for VapourustShell {
         let c = &self.theme.colors;
 
         if self.config.mode == AppMode::Deck {
-            return div()
+            let show_glyphs = self.controller_connected || self.settings.preview_controller_glyphs;
+            let mut deck_root = div()
                 .relative()
                 .size_full()
                 .font_family("Noto Sans")
@@ -460,11 +655,17 @@ impl Render for VapourustShell {
                 .child(render_deck_mode(
                     &self.deck_mode,
                     &self.library.games,
+                    &self.game_detail,
                     &self.settings,
                     &self.friends,
+                    show_glyphs,
                     c,
                     &on_action,
                 ));
+            if let Some((title, reason)) = &self.notice {
+                deck_root = deck_root.child(render_notice_modal(title, reason, c, &on_action));
+            }
+            return deck_root;
         }
 
         let menu_btn = |id: &'static str, label: &'static str, menu: MenuId| {
@@ -760,6 +961,10 @@ impl Render for VapourustShell {
 
         if let Some(menu_overlay) = render_menu_overlay(&self.menus, c, &on_action) {
             root = root.child(menu_overlay);
+        }
+
+        if let Some((title, reason)) = &self.notice {
+            root = root.child(render_notice_modal(title, reason, c, &on_action));
         }
 
         root

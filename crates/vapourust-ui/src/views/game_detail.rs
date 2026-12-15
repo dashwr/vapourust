@@ -1,6 +1,6 @@
-//! Game detail view with hero header, action bar, subnav strip, and modals.
+//! Game detail view with hero header, action bar, Chromium web link bar, and activity feed.
 
-use crate::actions::{OnAction, UiAction};
+use crate::actions::{GameWebRoute, OnAction, UiAction};
 use crate::components::modal_shell;
 use crate::icons::{icon_svg, IconId};
 use crate::menus::MenuId;
@@ -8,51 +8,16 @@ use crate::theme::ThemeColors;
 use crate::views::library::GameItem;
 use gpui::{div, img, prelude::*, px, rgb, rgba, Div, ObjectFit, SharedString};
 
-/// Active sub-navigation tab in the game detail view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GameDetailTab {
-    #[default]
-    StorePage,
-    CommunityHub,
-    Discussions,
-    Guides,
-    Support,
-    Notes,
-}
-
-impl GameDetailTab {
-    fn label(self) -> &'static str {
-        match self {
-            Self::StorePage => "Store Page",
-            Self::CommunityHub => "Community Hub",
-            Self::Discussions => "Discussions",
-            Self::Guides => "Guides",
-            Self::Support => "Support",
-            Self::Notes => "Notes",
-        }
-    }
-
-    const ALL: [Self; 6] = [
-        Self::StorePage,
-        Self::CommunityHub,
-        Self::Discussions,
-        Self::Guides,
-        Self::Support,
-        Self::Notes,
-    ];
-}
-
 /// UI state for the game detail view.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GameDetailState {
-    pub active_tab: GameDetailTab,
     pub show_review_modal: bool,
     pub show_achievements_modal: bool,
     pub notes_text: String,
 }
 
-/// Renders the game detail view with hero header, action bar, subnav strip,
-/// tab content, and optional review/achievements modals.
+/// Renders the game detail view with hero header, action bar, Chromium link bar,
+/// native activity feed, and optional review/achievements modals.
 pub fn render_game_detail(
     game: &GameItem,
     detail: &GameDetailState,
@@ -71,8 +36,8 @@ pub fn render_game_detail(
         .child(render_hero_header(game, colors))
         .child(render_action_bar(game, colors, on_action))
         .child(render_cloud_divider(colors))
-        .child(render_subnav_strip(detail.active_tab, colors, on_action))
-        .child(render_tab_body(game, detail, colors));
+        .child(render_web_links_bar(game.app_id, colors, on_action))
+        .child(render_activity_body(game, detail, colors, on_action));
 
     if detail.show_review_modal {
         root = root.child(render_modal_overlay(render_review_modal(
@@ -91,7 +56,8 @@ fn render_hero_header(game: &GameItem, colors: &ThemeColors) -> Div {
     let mut hero = div()
         .relative()
         .w_full()
-        .h(px(240.0))
+        .h(px(320.0))
+        .flex_shrink_0()
         .overflow_hidden()
         .bg(rgb(colors.bg_surface))
         .border_b_1()
@@ -117,23 +83,31 @@ fn render_hero_header(game: &GameItem, colors: &ThemeColors) -> Div {
             .bottom_0()
             .left_0()
             .right_0()
-            .h(px(120.0))
+            .h(px(140.0))
             .bg(rgba(0x0b0d10cc)),
     );
 
     let foreground =
         if let Some(logo_path) = &game.artwork.logo {
-            div().relative().px(px(24.0)).py(px(20.0)).child(
-                img(logo_path.clone())
-                    .max_h(px(110.0))
-                    .max_w(px(360.0))
-                    .object_fit(ObjectFit::Contain),
+            div().relative().px(px(28.0)).py(px(24.0)).child(
+                div()
+                    .w(px(360.0))
+                    .h(px(120.0))
+                    .flex()
+                    .items_end()
+                    .justify_start()
+                    .child(
+                        img(logo_path.clone())
+                            .w_full()
+                            .h_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
             )
         } else {
             div()
                 .relative()
-                .px(px(24.0))
-                .py(px(20.0))
+                .px(px(28.0))
+                .py(px(24.0))
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
@@ -163,9 +137,9 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
 
     let play_btn = div()
         .id("game-detail-play")
-        .px(px(18.0))
-        .py(px(8.0))
-        .rounded(px(4.0))
+        .px(px(20.0))
+        .py(px(9.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.play_green))
         .cursor_pointer()
         .hover(|s| s.opacity(0.9))
@@ -198,8 +172,8 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
 
     let fav_btn = div()
         .id("game-detail-favorite")
-        .p(px(8.0))
-        .rounded(px(4.0))
+        .p(px(9.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.bg_surface))
         .border_1()
         .border_color(rgb(colors.bg_elevated))
@@ -212,9 +186,9 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
 
     let review_btn = div()
         .id("game-detail-review")
-        .px(px(12.0))
-        .py(px(7.0))
-        .rounded(px(4.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.bg_surface))
         .border_1()
         .border_color(rgb(colors.bg_elevated))
@@ -229,9 +203,9 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
 
     let ach_btn = div()
         .id("game-detail-achievements")
-        .px(px(12.0))
-        .py(px(7.0))
-        .rounded(px(4.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.bg_surface))
         .border_1()
         .border_color(rgb(colors.bg_elevated))
@@ -246,8 +220,8 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
 
     let settings_btn = div()
         .id("game-detail-settings")
-        .p(px(8.0))
-        .rounded(px(4.0))
+        .p(px(9.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.bg_surface))
         .border_1()
         .border_color(rgb(colors.bg_elevated))
@@ -343,114 +317,181 @@ fn render_stat_block(label: &str, value: &str, colors: &ThemeColors) -> Div {
         )
 }
 
-fn render_subnav_strip(
-    active_tab: GameDetailTab,
-    colors: &ThemeColors,
-    on_action: &OnAction,
-) -> Div {
-    let mut strip = div()
+fn render_web_links_bar(app_id: u32, colors: &ThemeColors, on_action: &OnAction) -> Div {
+    let mut bar = div()
         .w_full()
-        .px(px(24.0))
-        .py(px(10.0))
-        .border_b_1()
+        .mx(px(24.0))
+        .mt(px(12.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .bg(rgb(colors.bg_surface))
+        .border_1()
         .border_color(rgb(colors.bg_surface_alt))
         .flex()
         .flex_row()
         .items_center()
-        .justify_center()
-        .gap(px(8.0));
+        .gap(px(12.0));
 
-    for (idx, tab) in GameDetailTab::ALL.iter().copied().enumerate() {
-        let is_active = tab == active_tab;
+    for (idx, route) in GameWebRoute::ALL.iter().copied().enumerate() {
         let on_click = on_action.clone();
         let item = div()
-            .id(("game-detail-tab", idx as u32))
-            .px(px(14.0))
+            .id(("game-detail-web-link", idx as u32))
+            .px(px(12.0))
             .py(px(6.0))
-            .rounded(px(999.0))
-            .bg(rgb(if is_active {
-                colors.accent
-            } else {
-                colors.bg_surface
-            }))
+            .rounded(px(6.0))
             .cursor_pointer()
             .hover(|s| {
-                s.bg(rgb(if is_active {
-                    colors.accent
-                } else {
-                    colors.bg_elevated
-                }))
+                s.bg(rgb(colors.bg_elevated))
+                    .text_color(rgb(colors.text_primary))
             })
             .on_click(move |_ev, win, cx| {
-                on_click(UiAction::SetGameDetailTab(tab), win, cx);
+                on_click(UiAction::OpenGameWebUrl(app_id, route), win, cx);
             })
             .text_xs()
-            .font_weight(if is_active {
-                gpui::FontWeight::SEMIBOLD
-            } else {
-                gpui::FontWeight::NORMAL
-            })
-            .text_color(rgb(if is_active {
-                colors.bg_window
-            } else {
-                colors.text_secondary
-            }))
-            .child(SharedString::from(tab.label().to_string()));
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(colors.text_secondary))
+            .child(SharedString::from(route.label().to_string()));
 
-        strip = strip.child(item);
+        bar = bar.child(item);
     }
 
-    strip
+    div().w_full().pr(px(48.0)).child(bar)
 }
 
-fn render_tab_body(game: &GameItem, detail: &GameDetailState, colors: &ThemeColors) -> Div {
-    let content = match detail.active_tab {
-        GameDetailTab::Notes => {
-            let notes_display = if detail.notes_text.is_empty() {
-                "No personal notes yet for this game.".to_string()
-            } else {
-                detail.notes_text.clone()
-            };
-
-            div()
-                .p(px(16.0))
-                .rounded(px(6.0))
-                .bg(rgb(colors.bg_surface))
-                .border_1()
-                .border_color(rgb(colors.bg_surface_alt))
-                .text_sm()
-                .text_color(rgb(colors.text_secondary))
-                .child(SharedString::from(notes_display))
-        }
-        other => div()
-            .p(px(16.0))
-            .rounded(px(6.0))
-            .bg(rgb(colors.bg_surface))
-            .border_1()
-            .border_color(rgb(colors.bg_surface_alt))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(colors.text_primary))
-                    .child(SharedString::from(format!(
-                        "{} - {}",
-                        game.name,
-                        other.label()
-                    ))),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(colors.text_secondary))
-                    .child("Lightweight WebView placeholder for Steam web content."),
-            ),
+fn render_activity_body(
+    game: &GameItem,
+    detail: &GameDetailState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
+    let on_ach = on_action.clone();
+    let on_notes = on_action.clone();
+    let notes_display = if detail.notes_text.is_empty() {
+        "No personal notes yet for this game.".to_string()
+    } else {
+        detail.notes_text.clone()
     };
 
-    div().flex_1().p(px(24.0)).child(content)
+    div()
+        .flex_1()
+        .p(px(24.0))
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(colors.text_muted))
+                .child("ACTIVITY"),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(320.0))
+                        .p(px(16.0))
+                        .rounded(px(10.0))
+                        .bg(rgb(colors.bg_surface))
+                        .border_1()
+                        .border_color(rgb(colors.bg_surface_alt))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child(SharedString::from(format!("{} - Recent Activity", game.name))),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child(SharedString::from(format!(
+                                    "Playtime: {:.1} hrs  |  Last played: {}  |  Disk: {}",
+                                    game.playtime_hours, game.last_played, game.size_label
+                                ))),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("game-detail-activity-ach")
+                        .w(px(280.0))
+                        .p(px(16.0))
+                        .rounded(px(10.0))
+                        .bg(rgb(colors.bg_surface))
+                        .border_1()
+                        .border_color(rgb(colors.bg_surface_alt))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                        .on_click(move |_ev, win, cx| {
+                            on_ach(UiAction::ToggleAchievementsModal(true), win, cx);
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child("Achievements"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child("12 / 15 unlocked — click to inspect"),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("game-detail-activity-notes")
+                        .w(px(280.0))
+                        .p(px(16.0))
+                        .rounded(px(10.0))
+                        .bg(rgb(colors.bg_surface))
+                        .border_1()
+                        .border_color(rgb(colors.bg_surface_alt))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                        .on_click(move |_ev, win, cx| {
+                            on_notes(
+                                UiAction::ShowNotice {
+                                    title: "Game Notes".to_string(),
+                                    reason: "Rich local notes editor is scheduled for Steam Cloud sync in Stage 06."
+                                        .to_string(),
+                                },
+                                win,
+                                cx,
+                            );
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child("Notes"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child(SharedString::from(notes_display)),
+                        ),
+                ),
+        )
 }
 
 fn render_modal_overlay(modal: Div) -> Div {

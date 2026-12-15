@@ -3,8 +3,14 @@
 //! All components use flat surfaces, a 4px spacing grid, high-contrast borders,
 //! and zero gradients or unicode icon glyphs.
 
+use crate::actions::{OnAction, UiAction};
+use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
-use gpui::{div, prelude::*, px, relative, rgb, Div, ElementId, SharedString, Stateful};
+use gpui::{
+    div, ease_out_quint, prelude::*, px, relative, rgb, rgba, Animation, AnimationExt as _, Div,
+    ElementId, SharedString, Stateful,
+};
+use std::time::Duration;
 
 /// Primary action button styled with the theme accent color.
 pub fn btn_primary(
@@ -16,7 +22,7 @@ pub fn btn_primary(
         .id(id)
         .px(px(16.0))
         .py(px(8.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.accent))
         .text_color(rgb(colors.bg_window))
         .text_sm()
@@ -36,7 +42,7 @@ pub fn btn_play(
         .id(id)
         .px(px(20.0))
         .py(px(8.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.play_green))
         .text_color(rgb(colors.text_primary))
         .text_sm()
@@ -56,7 +62,7 @@ pub fn btn_secondary(
         .id(id)
         .px(px(16.0))
         .py(px(8.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.bg_elevated))
         .border_1()
         .border_color(rgb(colors.bg_surface_alt))
@@ -290,7 +296,7 @@ pub fn drive_pill(
         .id(id)
         .px(px(12.0))
         .py(px(8.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(rgb(bg_col))
         .border_1()
         .border_color(rgb(border_col))
@@ -341,8 +347,8 @@ pub fn segmented_bar(segments: &[(u32, f32)], colors: &ThemeColors) -> Div {
 pub fn modal_shell(title: impl Into<SharedString>, body: Div, colors: &ThemeColors) -> Div {
     div()
         .w(px(480.0))
-        .p(px(20.0))
-        .rounded(px(8.0))
+        .p(px(24.0))
+        .rounded(px(12.0))
         .bg(rgb(colors.bg_elevated))
         .border_1()
         .border_color(rgb(colors.bg_surface_alt))
@@ -357,4 +363,72 @@ pub fn modal_shell(title: impl Into<SharedString>, body: Div, colors: &ThemeColo
                 .child(title.into()),
         )
         .child(body)
+}
+
+/// Centered notice/explanation modal for actions that are stubbed or pending a later stage.
+pub fn render_notice_modal(
+    title: &str,
+    reason: &str,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> impl IntoElement {
+    let on_backdrop = on_action.clone();
+    let on_close = on_action.clone();
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(12.0))
+                .p(px(12.0))
+                .rounded(px(10.0))
+                .bg(rgb(colors.bg_surface))
+                .border_1()
+                .border_color(rgb(colors.bg_surface_alt))
+                .child(icon_svg(IconId::Info, 18.0, colors.accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .text_color(rgb(colors.text_secondary))
+                        .child(SharedString::from(reason.to_string())),
+                ),
+        )
+        .child(div().flex().flex_row().justify_end().child(
+            btn_primary("notice-modal-ok", "OK", colors).on_click(move |_ev, win, cx| {
+                on_close(UiAction::DismissNotice, win, cx);
+            }),
+        ));
+
+    div()
+        .id("notice-modal-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(rgba(0x00000099))
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(move |_ev, win, cx| {
+            on_backdrop(UiAction::DismissNotice, win, cx);
+        })
+        .child(
+            div()
+                .id("notice-modal-card")
+                .occlude()
+                .on_click(|_ev, _win, cx| {
+                    cx.stop_propagation();
+                })
+                .child(modal_shell(title.to_string(), body, colors))
+                .with_animation(
+                    "notice-modal-fade",
+                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta),
+                ),
+        )
 }

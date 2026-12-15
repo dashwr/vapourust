@@ -1,6 +1,7 @@
 //! Fullscreen controller-first Deck Mode view and navigation overlays.
 
-use crate::actions::{OnAction, UiAction};
+use crate::actions::{NavTab, OnAction, UiAction};
+use crate::controller::{controller_glyph_svg, ControllerGlyph};
 use crate::focus_nav::{FocusGrid, FOCUS_RING_WIDTH_PX};
 use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
@@ -8,7 +9,11 @@ use crate::views::friends::{render_friends_view, FriendsViewState};
 use crate::views::game_detail::{render_game_detail, GameDetailState};
 use crate::views::library::GameItem;
 use crate::views::settings::{render_settings, SettingsState};
-use gpui::{div, img, prelude::*, px, rgb, rgba, Div, ObjectFit, SharedString};
+use gpui::{
+    div, ease_out_quint, img, prelude::*, px, rgb, rgba, Animation, AnimationExt as _, Div,
+    ObjectFit, SharedString,
+};
+use std::time::Duration;
 
 /// Active page in Deck Mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -132,37 +137,47 @@ pub struct DeckModeState {
 }
 
 /// Renders the fullscreen controller-first Deck Mode layout.
+#[allow(clippy::too_many_arguments)]
 pub fn render_deck_mode(
     state: &DeckModeState,
     games: &[GameItem],
+    game_detail: &GameDetailState,
     settings: &SettingsState,
     friends: &FriendsViewState,
+    show_controller_glyphs: bool,
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
-    let top_bar = render_top_bar(colors, on_action);
+    let top_bar = render_top_bar(state.page, friends.friends.len(), colors, on_action);
 
     let page_content = match state.page {
         DeckPage::Home => div()
             .flex_1()
             .overflow_hidden()
             .child(render_home_page(state, games, colors, on_action)),
-        DeckPage::Library => div()
-            .flex_1()
-            .overflow_hidden()
-            .child(render_library_page(state, games, colors, on_action)),
+        DeckPage::Library => div().flex_1().overflow_hidden().child(render_library_page(
+            state,
+            games,
+            show_controller_glyphs,
+            colors,
+            on_action,
+        )),
         DeckPage::GameDetail(app_id) => {
             if let Some(game) = games.iter().find(|g| g.app_id == app_id) {
-                let detail = GameDetailState::default();
-                div()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(render_game_detail(game, &detail, colors, on_action))
+                div().flex_1().overflow_hidden().child(render_game_detail(
+                    game,
+                    game_detail,
+                    colors,
+                    on_action,
+                ))
             } else {
-                div()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(render_library_page(state, games, colors, on_action))
+                div().flex_1().overflow_hidden().child(render_library_page(
+                    state,
+                    games,
+                    show_controller_glyphs,
+                    colors,
+                    on_action,
+                ))
             }
         }
         DeckPage::Settings => div()
@@ -179,31 +194,41 @@ pub fn render_deck_mode(
             .child(render_downloads_page(colors)),
     };
 
-    let mut content_area = div()
+    let page_key = match state.page {
+        DeckPage::Home => 0u32,
+        DeckPage::Library => 1,
+        DeckPage::GameDetail(id) => 10_000 + id,
+        DeckPage::Settings => 2,
+        DeckPage::Friends => 3,
+        DeckPage::Downloads => 4,
+    };
+
+    let content_area = div()
         .relative()
         .flex_1()
         .w_full()
         .overflow_hidden()
         .flex()
         .flex_col()
-        .child(page_content);
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(page_content)
+                .with_animation(
+                    ("deck-page-fade", page_key),
+                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(0.65 + 0.35 * delta),
+                ),
+        );
 
-    if state.steam_menu_open {
-        content_area = content_area.child(render_steam_menu_overlay(state.page, colors, on_action));
-    }
+    let hints_bar = render_hints_bar(state.page, show_controller_glyphs, colors, on_action);
 
-    if state.quick_access_open {
-        content_area = content_area.child(render_quick_access_overlay(
-            state.quick_access_tab,
-            friends,
-            colors,
-            on_action,
-        ));
-    }
-
-    let hints_bar = render_hints_bar(state.page, colors, on_action);
-
-    div()
+    let mut root = div()
+        .relative()
         .flex()
         .flex_col()
         .size_full()
@@ -211,31 +236,121 @@ pub fn render_deck_mode(
         .text_color(rgb(colors.text_primary))
         .child(top_bar)
         .child(content_area)
-        .child(hints_bar)
+        .child(hints_bar);
+
+    if state.steam_menu_open {
+        root = root.child(render_steam_menu_overlay(state.page, colors, on_action));
+    }
+
+    if state.quick_access_open {
+        root = root.child(render_quick_access_overlay(
+            state.quick_access_tab,
+            friends,
+            colors,
+            on_action,
+        ));
+    }
+
+    root
 }
 
-fn render_top_bar(colors: &ThemeColors, on_action: &OnAction) -> Div {
+fn render_top_bar(
+    page: DeckPage,
+    friend_count: usize,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
+    let on_back = on_action.clone();
+    let on_menu = on_action.clone();
+    let on_home = on_action.clone();
+    let on_library = on_action.clone();
+    let on_search = on_action.clone();
+    let on_friends = on_action.clone();
+    let on_downloads = on_action.clone();
     let on_settings = on_action.clone();
+    let on_desktop = on_action.clone();
+    let on_globe = on_action.clone();
     let on_qam = on_action.clone();
 
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .h(px(48.0))
-        .px(px(20.0))
-        .bg(rgb(colors.bg_topbar))
-        .border_b_1()
-        .border_color(rgb(colors.bg_elevated))
+    let floating_pill = |id: &'static str, icon: IconId, label: Option<&'static str>| {
+        let mut el = div()
+            .id(id)
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(999.0))
+            .bg(rgb(colors.bg_surface))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(colors.bg_elevated)))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(icon_svg(icon, 14.0, colors.text_secondary));
+        if let Some(text) = label {
+            el = el.child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(colors.text_primary))
+                    .child(text),
+            );
+        }
+        el
+    };
+
+    let show_back = page != DeckPage::Home;
+
+    let mut left_group = div().flex().flex_row().items_center().gap(px(8.0));
+
+    if show_back {
+        left_group = left_group.child(
+            floating_pill("deck-float-back", IconId::ArrowLeft, Some("Back")).on_click(
+                move |_ev, win, cx| {
+                    on_back(UiAction::NavigateBack, win, cx);
+                },
+            ),
+        );
+    }
+
+    left_group = left_group
+        .child(
+            floating_pill("deck-float-menu", IconId::MoreHorizontal, Some("Menu")).on_click(
+                move |_ev, win, cx| {
+                    on_menu(UiAction::ToggleSteamMenu, win, cx);
+                },
+            ),
+        )
+        .child(
+            floating_pill("deck-float-home", IconId::Home, None).on_click(move |_ev, win, cx| {
+                on_home(UiAction::SetDeckPage(DeckPage::Home), win, cx);
+            }),
+        )
+        .child(
+            floating_pill("deck-float-library", IconId::Library, None).on_click(
+                move |_ev, win, cx| {
+                    on_library(UiAction::SetDeckPage(DeckPage::Library), win, cx);
+                },
+            ),
+        )
         .child(
             div()
-                .px(px(12.0))
+                .id("deck-topbar-search")
+                .px(px(14.0))
                 .py(px(6.0))
                 .rounded(px(999.0))
                 .bg(rgb(colors.bg_input))
-                .border_1()
-                .border_color(rgb(colors.bg_surface_alt))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.bg_surface)))
+                .on_click(move |_ev, win, cx| {
+                    on_search(
+                        UiAction::ShowNotice {
+                            title: "Global Search".to_string(),
+                            reason: "Interactive Deck keyboard / search modal is pending live input focus wiring.".to_string(),
+                        },
+                        win,
+                        cx,
+                    );
+                })
                 .flex()
                 .flex_row()
                 .items_center()
@@ -247,56 +362,105 @@ fn render_top_bar(colors: &ThemeColors, on_action: &OnAction) -> Div {
                         .text_color(rgb(colors.text_muted))
                         .child("Search for games or profiles..."),
                 ),
+        );
+
+    let right_group = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            floating_pill("deck-float-friends", IconId::Users, Some("Friends"))
+                .child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(999.0))
+                        .bg(rgb(colors.bg_elevated))
+                        .text_xs()
+                        .text_color(rgb(colors.status_online))
+                        .child(SharedString::from(friend_count.to_string())),
+                )
+                .on_click(move |_ev, win, cx| {
+                    on_friends(UiAction::SetDeckPage(DeckPage::Friends), win, cx);
+                }),
+        )
+        .child(
+            floating_pill("deck-float-downloads", IconId::Download, None).on_click(
+                move |_ev, win, cx| {
+                    on_downloads(UiAction::SetDeckPage(DeckPage::Downloads), win, cx);
+                },
+            ),
+        )
+        .child(
+            floating_pill("deck-float-desktop", IconId::Monitor, Some("Desktop")).on_click(
+                move |_ev, win, cx| {
+                    on_desktop(UiAction::ToggleMode, win, cx);
+                },
+            ),
+        )
+        .child(
+            floating_pill("deck-topbar-settings", IconId::Settings, None).on_click(
+                move |_ev, win, cx| {
+                    on_settings(UiAction::SetDeckPage(DeckPage::Settings), win, cx);
+                },
+            ),
+        )
+        .child(
+            floating_pill("deck-topbar-globe", IconId::Globe, None).on_click(
+                move |_ev, win, cx| {
+                    on_globe(
+                        UiAction::ShowNotice {
+                            title: "Network Status".to_string(),
+                            reason: "Running in offline-safe mode with local Steam fixtures (Steam CM network calls are isolated).".to_string(),
+                        },
+                        win,
+                        cx,
+                    );
+                },
+            ),
         )
         .child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(14.0))
-                .child(
-                    div()
-                        .id("deck-topbar-settings")
-                        .p(px(6.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(colors.bg_surface)))
-                        .on_click(move |_ev, win, cx| {
-                            on_settings(UiAction::SetDeckPage(DeckPage::Settings), win, cx);
-                        })
-                        .child(icon_svg(IconId::Settings, 16.0, colors.text_secondary)),
-                )
-                .child(icon_svg(IconId::Globe, 16.0, colors.text_secondary))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(colors.text_primary))
-                        .child("14:55"),
-                )
-                .child(
-                    div()
-                        .id("deck-topbar-avatar")
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .rounded(px(4.0))
-                        .border_2()
-                        .border_color(rgb(colors.status_online))
-                        .bg(rgb(colors.bg_surface))
-                        .cursor_pointer()
-                        .on_click(move |_ev, win, cx| {
-                            on_qam(UiAction::ToggleQuickAccess, win, cx);
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon_svg(
-                            IconId::SteamAvatarDefault,
-                            22.0,
-                            colors.text_primary,
-                        )),
-                ),
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.text_primary))
+                .px(px(4.0))
+                .child("14:55"),
         )
+        .child(
+            div()
+                .id("deck-topbar-avatar")
+                .w(px(32.0))
+                .h(px(32.0))
+                .rounded(px(8.0))
+                .border_2()
+                .border_color(rgb(colors.status_online))
+                .bg(rgb(colors.bg_surface))
+                .cursor_pointer()
+                .on_click(move |_ev, win, cx| {
+                    on_qam(UiAction::ToggleQuickAccess, win, cx);
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_svg(
+                    IconId::SteamAvatarDefault,
+                    22.0,
+                    colors.text_primary,
+                )),
+        );
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .h(px(52.0))
+        .px(px(16.0))
+        .bg(rgb(colors.bg_topbar))
+        .child(left_group)
+        .child(right_group)
 }
 
 fn render_home_page(
@@ -497,6 +661,7 @@ fn render_deck_news_card(title: &str, summary: &str, date: &str, colors: &ThemeC
 fn render_library_page(
     state: &DeckModeState,
     games: &[GameItem],
+    show_controller_glyphs: bool,
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
@@ -511,25 +676,26 @@ fn render_library_page(
         .gap(px(8.0))
         .px(px(20.0))
         .py(px(10.0))
-        .bg(rgb(colors.bg_surface))
-        .border_b_1()
-        .border_color(rgb(colors.bg_elevated))
-        .child(
+        .bg(rgb(colors.bg_surface));
+
+    if show_controller_glyphs {
+        tab_strip = tab_strip.child(
             div()
                 .id("deck-tab-l1")
-                .px(px(8.0))
+                .px(px(6.0))
                 .py(px(3.0))
-                .rounded(px(4.0))
-                .bg(rgb(colors.bg_elevated))
+                .rounded(px(8.0))
                 .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.bg_elevated)))
                 .on_click(move |_ev, win, cx| {
                     on_l1(UiAction::CycleDeckTab(-1), win, cx);
                 })
-                .text_xs()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(colors.text_primary))
-                .child("L1"),
+                .child(controller_glyph_svg(
+                    ControllerGlyph::L1,
+                    colors.text_primary,
+                )),
         );
+    }
 
     for (idx, tab) in DeckTab::ALL.iter().copied().enumerate() {
         let count = match tab {
@@ -545,15 +711,22 @@ fn render_library_page(
         tab_strip = tab_strip.child(
             div()
                 .id(("deck-lib-tab", idx as u32))
-                .px(px(12.0))
+                .px(px(14.0))
                 .py(px(6.0))
-                .rounded(px(4.0))
+                .rounded(px(999.0))
                 .bg(rgb(if is_active {
                     colors.accent
                 } else {
                     colors.bg_surface_alt
                 }))
                 .cursor_pointer()
+                .hover(|s| {
+                    s.bg(rgb(if is_active {
+                        colors.accent
+                    } else {
+                        colors.bg_elevated
+                    }))
+                })
                 .on_click(move |_ev, win, cx| {
                     on_tab(UiAction::SetDeckTab(tab), win, cx);
                 })
@@ -572,22 +745,24 @@ fn render_library_page(
         );
     }
 
-    tab_strip = tab_strip.child(
-        div()
-            .id("deck-tab-r1")
-            .px(px(8.0))
-            .py(px(3.0))
-            .rounded(px(4.0))
-            .bg(rgb(colors.bg_elevated))
-            .cursor_pointer()
-            .on_click(move |_ev, win, cx| {
-                on_r1(UiAction::CycleDeckTab(1), win, cx);
-            })
-            .text_xs()
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(rgb(colors.text_primary))
-            .child("R1"),
-    );
+    if show_controller_glyphs {
+        tab_strip = tab_strip.child(
+            div()
+                .id("deck-tab-r1")
+                .px(px(6.0))
+                .py(px(3.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                .on_click(move |_ev, win, cx| {
+                    on_r1(UiAction::CycleDeckTab(1), win, cx);
+                })
+                .child(controller_glyph_svg(
+                    ControllerGlyph::R1,
+                    colors.text_primary,
+                )),
+        );
+    }
 
     let mut grid = div()
         .id("deck-library-grid")
@@ -653,10 +828,11 @@ fn render_library_page(
                 .relative()
                 .w(px(172.0))
                 .h(px(258.0))
-                .rounded(px(6.0))
+                .rounded(px(10.0))
                 .overflow_hidden()
                 .bg(rgb(colors.bg_surface))
                 .cursor_pointer()
+                .hover(|s| s.opacity(0.92))
                 .on_click(move |_ev, win, cx| {
                     on_card(UiAction::SetDeckPage(DeckPage::GameDetail(app_id)), win, cx);
                 });
@@ -665,8 +841,6 @@ fn render_library_page(
                 card = card
                     .border(px(FOCUS_RING_WIDTH_PX))
                     .border_color(rgb(colors.accent));
-            } else {
-                card = card.border_1().border_color(rgb(colors.bg_surface_alt));
             }
 
             if let Some(cover) = &game.artwork.cover_600x900 {
@@ -737,7 +911,7 @@ fn render_steam_menu_overlay(
     current_page: DeckPage,
     colors: &ThemeColors,
     on_action: &OnAction,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let on_backdrop = on_action.clone();
 
     let items: [(&str, Option<DeckPage>); 9] = [
@@ -757,8 +931,6 @@ fn render_steam_menu_overlay(
         .h_full()
         .p(px(16.0))
         .bg(rgb(colors.bg_sidebar))
-        .border_r_1()
-        .border_color(rgb(colors.bg_elevated))
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -779,7 +951,7 @@ fn render_steam_menu_overlay(
                 .id(("steam-menu-item", idx as u32))
                 .px(px(12.0))
                 .py(px(10.0))
-                .rounded(px(4.0))
+                .rounded(px(8.0))
                 .bg(rgb(if is_active {
                     colors.accent
                 } else {
@@ -796,8 +968,20 @@ fn render_steam_menu_overlay(
                 .on_click(move |_ev, win, cx| {
                     if let Some(page) = target_page {
                         on_item(UiAction::SetDeckPage(page), win, cx);
+                    } else if label == "Desktop Mode" {
+                        on_item(UiAction::ToggleMode, win, cx);
+                    } else if label == "Store" {
+                        on_item(UiAction::ToggleMode, win, cx);
+                        on_item(UiAction::SetNav(NavTab::Store), win, cx);
                     } else {
-                        on_item(UiAction::CloseSteamMenu, win, cx);
+                        on_item(
+                            UiAction::ShowNotice {
+                                title: label.to_string(),
+                                reason: format!("{label} action is not wired to a live backend in this offline build."),
+                            },
+                            win,
+                            cx,
+                        );
                     }
                 })
                 .text_sm()
@@ -816,16 +1000,33 @@ fn render_steam_menu_overlay(
     }
 
     div()
+        .id("steam-menu-overlay-root")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .flex_row()
-        .child(drawer)
+        .child(
+            div()
+                .id("steam-menu-drawer-box")
+                .h_full()
+                .occlude()
+                .on_click(|_ev, _win, cx| {
+                    cx.stop_propagation();
+                })
+                .child(drawer)
+                .with_animation(
+                    "steam-menu-slide",
+                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                    |el, delta| el.ml(px(-260.0 * (1.0 - delta))).opacity(delta),
+                ),
+        )
         .child(
             div()
                 .id("steam-menu-backdrop")
                 .flex_1()
                 .h_full()
+                .occlude()
                 .bg(rgba(0x00000099))
                 .on_click(move |_ev, win, cx| {
                     on_backdrop(UiAction::CloseSteamMenu, win, cx);
@@ -838,7 +1039,7 @@ fn render_quick_access_overlay(
     friends: &FriendsViewState,
     colors: &ThemeColors,
     on_action: &OnAction,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let on_backdrop = on_action.clone();
 
     let mut rail = div()
@@ -929,8 +1130,10 @@ fn render_quick_access_overlay(
         );
 
     div()
+        .id("qam-overlay-root")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .flex_row()
         .child(
@@ -938,6 +1141,7 @@ fn render_quick_access_overlay(
                 .id("qam-backdrop")
                 .flex_1()
                 .h_full()
+                .occlude()
                 .bg(rgba(0x00000099))
                 .on_click(move |_ev, win, cx| {
                     on_backdrop(UiAction::CloseQuickAccess, win, cx);
@@ -945,30 +1149,125 @@ fn render_quick_access_overlay(
         )
         .child(
             div()
+                .id("qam-drawer-box")
                 .w(px(360.0))
                 .h_full()
+                .occlude()
+                .on_click(|_ev, _win, cx| {
+                    cx.stop_propagation();
+                })
                 .flex()
                 .flex_row()
                 .child(panel_content)
-                .child(rail),
+                .child(rail)
+                .with_animation(
+                    "qam-slide",
+                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                    |el, delta| el.mr(px(-360.0 * (1.0 - delta))).opacity(delta),
+                ),
         )
 }
 
-fn render_hints_bar(page: DeckPage, colors: &ThemeColors, on_action: &OnAction) -> Div {
+fn render_hints_bar(
+    _page: DeckPage,
+    show_controller_glyphs: bool,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
     let on_steam = on_action.clone();
+    let on_filter = on_action.clone();
+    let on_sort = on_action.clone();
+    let on_options = on_action.clone();
     let on_back = on_action.clone();
     let on_qam = on_action.clone();
+
+    if !show_controller_glyphs {
+        return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .h(px(36.0))
+            .px(px(20.0))
+            .bg(rgb(colors.bg_topbar))
+            .child(
+                div()
+                    .id("deck-hint-steam")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(colors.bg_surface)))
+                    .on_click(move |_ev, win, cx| {
+                        on_steam(UiAction::ToggleSteamMenu, win, cx);
+                    })
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.text_secondary))
+                    .child("STEAM MENU"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .id("deck-hint-filter-mouse")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(8.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(colors.bg_surface)))
+                            .on_click(move |_ev, win, cx| {
+                                on_filter(UiAction::CycleDeckFilter, win, cx);
+                            })
+                            .text_xs()
+                            .text_color(rgb(colors.text_secondary))
+                            .child("Filter"),
+                    )
+                    .child(
+                        div()
+                            .id("deck-hint-sort-mouse")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(8.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(colors.bg_surface)))
+                            .on_click(move |_ev, win, cx| {
+                                on_sort(UiAction::CycleDeckSort, win, cx);
+                            })
+                            .text_xs()
+                            .text_color(rgb(colors.text_secondary))
+                            .child("Sort By"),
+                    )
+                    .child(
+                        div()
+                            .id("deck-hint-qam")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(8.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(colors.bg_surface)))
+                            .on_click(move |_ev, win, cx| {
+                                on_qam(UiAction::ToggleQuickAccess, win, cx);
+                            })
+                            .text_xs()
+                            .text_color(rgb(colors.text_secondary))
+                            .child("Quick Access"),
+                    ),
+            );
+    }
 
     div()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .h(px(40.0))
+        .h(px(42.0))
         .px(px(20.0))
         .bg(rgb(colors.bg_topbar))
-        .border_t_1()
-        .border_color(rgb(colors.bg_elevated))
         .child(
             div()
                 .id("deck-hint-steam")
@@ -980,7 +1279,7 @@ fn render_hints_bar(page: DeckPage, colors: &ThemeColors, on_action: &OnAction) 
                 .on_click(move |_ev, win, cx| {
                     on_steam(UiAction::ToggleSteamMenu, win, cx);
                 })
-                .child(button_pill("STEAM", colors))
+                .child(controller_glyph_svg(ControllerGlyph::Steam, colors.text_primary))
                 .child(
                     div()
                         .text_xs()
@@ -994,22 +1293,49 @@ fn render_hints_bar(page: DeckPage, colors: &ThemeColors, on_action: &OnAction) 
                 .flex_row()
                 .items_center()
                 .gap(px(14.0))
-                .child(hint_item("X", "FILTER", colors))
-                .child(hint_item("Y", "SORT BY", colors))
-                .child(hint_item("=", "OPTIONS", colors))
-                .child(hint_item("A", "SELECT", colors))
+                .child(
+                    div()
+                        .id("deck-hint-filter")
+                        .cursor_pointer()
+                        .on_click(move |_ev, win, cx| {
+                            on_filter(UiAction::CycleDeckFilter, win, cx);
+                        })
+                        .child(hint_item(ControllerGlyph::X, "FILTER", colors)),
+                )
+                .child(
+                    div()
+                        .id("deck-hint-sort")
+                        .cursor_pointer()
+                        .on_click(move |_ev, win, cx| {
+                            on_sort(UiAction::CycleDeckSort, win, cx);
+                        })
+                        .child(hint_item(ControllerGlyph::Y, "SORT BY", colors)),
+                )
+                .child(
+                    div()
+                        .id("deck-hint-options")
+                        .cursor_pointer()
+                        .on_click(move |_ev, win, cx| {
+                            on_options(
+                                UiAction::ShowNotice {
+                                    title: "Library Options".to_string(),
+                                    reason: "Collection & game context options are available from the game's settings gear or right-click menu.".to_string(),
+                                },
+                                win,
+                                cx,
+                            );
+                        })
+                        .child(hint_item(ControllerGlyph::Options, "OPTIONS", colors)),
+                )
+                .child(hint_item(ControllerGlyph::A, "SELECT", colors))
                 .child(
                     div()
                         .id("deck-hint-back")
                         .cursor_pointer()
                         .on_click(move |_ev, win, cx| {
-                            if matches!(page, DeckPage::GameDetail(_)) {
-                                on_back(UiAction::SetDeckPage(DeckPage::Library), win, cx);
-                            } else {
-                                on_back(UiAction::SetDeckPage(DeckPage::Home), win, cx);
-                            }
+                            on_back(UiAction::NavigateBack, win, cx);
                         })
-                        .child(hint_item("B", "BACK", colors)),
+                        .child(hint_item(ControllerGlyph::B, "BACK", colors)),
                 )
                 .child(
                     div()
@@ -1018,32 +1344,18 @@ fn render_hints_bar(page: DeckPage, colors: &ThemeColors, on_action: &OnAction) 
                         .on_click(move |_ev, win, cx| {
                             on_qam(UiAction::ToggleQuickAccess, win, cx);
                         })
-                        .child(hint_item("...", "QAM", colors)),
+                        .child(hint_item(ControllerGlyph::QuickAccess, "QAM", colors)),
                 ),
         )
 }
 
-fn button_pill(label: &'static str, colors: &ThemeColors) -> Div {
-    div()
-        .px(px(8.0))
-        .py(px(2.0))
-        .rounded(px(4.0))
-        .bg(rgb(colors.bg_elevated))
-        .border_1()
-        .border_color(rgb(colors.text_muted))
-        .text_xs()
-        .font_weight(gpui::FontWeight::BOLD)
-        .text_color(rgb(colors.text_primary))
-        .child(label)
-}
-
-fn hint_item(key: &'static str, label: &'static str, colors: &ThemeColors) -> Div {
+fn hint_item(glyph: ControllerGlyph, label: &'static str, colors: &ThemeColors) -> Div {
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(button_pill(key, colors))
+        .child(controller_glyph_svg(glyph, colors.text_primary))
         .child(
             div()
                 .text_xs()

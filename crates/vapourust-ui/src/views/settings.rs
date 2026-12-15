@@ -55,6 +55,22 @@ impl SettingsSection {
             SettingsSection::Controller => "Controller",
         }
     }
+
+    /// Lucide icon for the settings sidebar entry.
+    pub const fn icon(&self) -> IconId {
+        match self {
+            SettingsSection::Account => IconId::SteamAvatarDefault,
+            SettingsSection::FriendsAndChat => IconId::Users,
+            SettingsSection::Security => IconId::ShieldCheck,
+            SettingsSection::Interface => IconId::Monitor,
+            SettingsSection::Library => IconId::Library,
+            SettingsSection::Downloads => IconId::Download,
+            SettingsSection::Storage => IconId::HardDrive,
+            SettingsSection::InGame => IconId::Zap,
+            SettingsSection::Accessibility => IconId::SlidersHorizontal,
+            SettingsSection::Controller => IconId::Gamepad,
+        }
+    }
 }
 
 /// Storage drive summary displayed in the Storage settings section.
@@ -76,6 +92,8 @@ pub struct SettingsState {
     pub ui_scale_0_to_1: f32,
     pub high_contrast: bool,
     pub reduce_motion: bool,
+    pub ui_sounds_enabled: bool,
+    pub preview_controller_glyphs: bool,
     pub fps_corner: usize,
     pub selected_drive: usize,
     pub drives: Vec<DriveInfo>,
@@ -91,6 +109,8 @@ impl Default for SettingsState {
             ui_scale_0_to_1: 0.5,
             high_contrast: false,
             reduce_motion: false,
+            ui_sounds_enabled: true,
+            preview_controller_glyphs: false,
             fps_corner: 0,
             selected_drive: 0,
             drives: vec![
@@ -116,12 +136,10 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
     let on_close = on_action.clone();
     let close_btn = div()
         .id("settings-close")
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(4.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.bg_surface))
-        .border_1()
-        .border_color(rgb(colors.bg_surface_alt))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(colors.bg_elevated)))
         .on_click(move |_ev, win, cx| {
@@ -140,12 +158,10 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
         );
 
     let mut sidebar = div()
-        .w(px(220.0))
+        .w(px(230.0))
         .h_full()
-        .p(px(12.0))
+        .p(px(14.0))
         .bg(rgb(colors.bg_sidebar))
-        .border_r_1()
-        .border_color(rgb(colors.bg_surface_alt))
         .flex()
         .flex_col()
         .gap(px(4.0))
@@ -185,9 +201,13 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
         let item = div()
             .id(("settings-nav", idx))
             .px(px(12.0))
-            .py(px(8.0))
-            .rounded(px(6.0))
+            .py(px(9.0))
+            .rounded(px(8.0))
             .bg(rgb(bg_col))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
             .text_sm()
             .font_weight(if is_active {
                 gpui::FontWeight::SEMIBOLD
@@ -200,6 +220,7 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
             .on_click(move |_ev, win, cx| {
                 on_sec(UiAction::SetSettingsSection(sec), win, cx);
             })
+            .child(icon_svg(section.icon(), 16.0, text_col))
             .child(section.label());
 
         sidebar = sidebar.child(item);
@@ -223,11 +244,7 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
         SettingsSection::Storage => render_storage(state, colors, on_action),
         SettingsSection::InGame => render_in_game(state, colors, on_action),
         SettingsSection::Accessibility => render_accessibility(state, colors, on_action),
-        SettingsSection::Controller => render_placeholder(
-            "Controller",
-            "Configure Steam Input, rumble preferences, and desktop layouts.",
-            colors,
-        ),
+        SettingsSection::Controller => render_controller(state, colors, on_action),
     };
 
     div()
@@ -774,12 +791,97 @@ fn render_interface(state: &SettingsState, colors: &ThemeColors, on_action: &OnA
         row = row.child(card);
     }
 
+    let on_sounds = on_action.clone();
     div()
         .flex()
         .flex_col()
         .gap(px(20.0))
         .child(section_header("Interface", colors))
         .child(row)
+        .child(
+            div()
+                .p(px(16.0))
+                .rounded(px(10.0))
+                .bg(rgb(colors.bg_surface))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child("UI Sound Effects"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child("Play subtle Steam Deck navigation ticks and chimes."),
+                        ),
+                )
+                .child(
+                    toggle_switch("toggle-ui-sounds", state.ui_sounds_enabled, colors).on_click(
+                        move |_ev, win, cx| {
+                            on_sounds(UiAction::ToggleUiSounds, win, cx);
+                        },
+                    ),
+                ),
+        )
+}
+
+fn render_controller(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
+    let on_preview = on_action.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(section_header("Controller", colors))
+        .child(
+            div()
+                .p(px(16.0))
+                .rounded(px(10.0))
+                .bg(rgb(colors.bg_surface))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child("Always Show Controller Glyphs"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child("By default, L1/R1 and bottom controller glyphs are hidden when no gamepad is connected."),
+                        ),
+                )
+                .child(
+                    toggle_switch(
+                        "toggle-preview-controller-glyphs",
+                        state.preview_controller_glyphs,
+                        colors,
+                    )
+                    .on_click(move |_ev, win, cx| {
+                        on_preview(UiAction::ToggleControllerGlyphsPreview, win, cx);
+                    }),
+                ),
+        )
 }
 
 fn render_in_game(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
@@ -1098,10 +1200,8 @@ fn render_placeholder(title: &'static str, description: &'static str, colors: &T
         .child(
             div()
                 .p(px(16.0))
-                .rounded(px(8.0))
+                .rounded(px(10.0))
                 .bg(rgb(colors.bg_surface))
-                .border_1()
-                .border_color(rgb(colors.bg_surface_alt))
                 .text_sm()
                 .text_color(rgb(colors.text_secondary))
                 .child(description),

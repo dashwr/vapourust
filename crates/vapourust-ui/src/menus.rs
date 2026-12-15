@@ -211,6 +211,7 @@ pub fn render_menu_overlay(
         .id("menu-backdrop")
         .absolute()
         .inset_0()
+        .occlude()
         .on_click(move |_ev, win, cx| {
             on_close(UiAction::CloseMenu, win, cx);
         });
@@ -219,11 +220,10 @@ pub fn render_menu_overlay(
         .id("menu-overlay-panel")
         .absolute()
         .w(px(230.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
+        .py(px(6.0))
+        .rounded(px(10.0))
         .bg(rgb(colors.bg_elevated))
-        .border_1()
-        .border_color(rgb(colors.bg_surface_alt))
+        .occlude()
         .flex()
         .flex_col()
         .on_click(|_ev, _win, cx| {
