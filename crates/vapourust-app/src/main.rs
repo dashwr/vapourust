@@ -1518,6 +1518,7 @@ struct LoginWindow {
     login: LoginViewState,
     sound: SoundPlayer,
     qr_session_seq: u64,
+    pending_cred_auth: Option<(u64, String, u64, u32)>,
     focus_handle: gpui::FocusHandle,
 }
 
@@ -1564,6 +1565,7 @@ impl LoginWindow {
             },
             sound: SoundPlayer::with_steam_root(true, steam_root),
             qr_session_seq: 0,
+            pending_cred_auth: None,
             focus_handle,
         }
     }
@@ -1660,7 +1662,7 @@ impl LoginWindow {
     }
 
     fn resize_for_state(&self, window: &mut Window) {
-        let (w, h) = match self.login.step {
+        let (w, mut h) = match self.login.step {
             LoginStep::SignIn => {
                 if self.login.show_help {
                     (680.0, 475.0)
@@ -1671,6 +1673,12 @@ impl LoginWindow {
             LoginStep::SteamGuard => (480.0, 340.0),
             LoginStep::LibrarySetup => (520.0, 320.0),
         };
+        if self.login.error_text.is_some() {
+            h += 52.0;
+        }
+        if !self.login.status_text.is_empty() {
+            h += 40.0;
+        }
         window.resize(size(px(w), px(h)));
     }
 
@@ -1711,29 +1719,219 @@ impl LoginWindow {
                             self.login.error_text = Some(
                                 "Enter both your Steam account name and password.".to_string(),
                             );
-                        } else {
-                            self.login.error_text = Some(
-                                "Direct password sign-in is not yet wired to Steam CM RSA — scan the QR code or use local Steam session.".to_string(),
-                            );
+                            self.resize_for_state(window);
+                            cx.notify();
+                            return;
                         }
+                        let account = self.login.username.trim().to_string();
+                        let password = self.login.password.clone();
+                        let remember = self.login.remember_me;
+                        self.login.error_text = None;
+                        self.login.status_text = "Signing in to Steam...".to_string();
+                        self.resize_for_state(window);
+                        cx.notify();
+
+                        let win_handle = window.window_handle();
+                        cx.spawn(async move |this, cx| {
+                            let res = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    steam_net::auth_credentials::begin_credentials_auth_live(
+                                        &account, &password, remember,
+                                    )
+                                })
+                                .await;
+
+                            match res {
+                                Ok(challenge) => {
+                                    let needs_guard = challenge
+                                        .confirmation_types
+                                        .iter()
+                                        .any(|t| matches!(t, 2..=4));
+                                    let code_type = if challenge.confirmation_types.contains(&3) {
+                                        3
+                                    } else if challenge.confirmation_types.contains(&2) {
+                                        2
+                                    } else {
+                                        3
+                                    };
+                                    if needs_guard {
+                                        let prompt = if code_type == 2 {
+                                            "Enter the Steam Guard code sent to your email."
+                                        } else {
+                                            "Approve this sign-in in the Steam Mobile App or enter your Steam Guard code."
+                                        };
+                                        let client_id = challenge.client_id;
+                                        let req_id = challenge.request_id.clone();
+                                        let steam_id = challenge.steam_id;
+                                        let interval = Duration::from_secs(
+                                            (challenge.interval.max(5.0)) as u64,
+                                        );
+                                        let _ = this.update(cx, |win, cx| {
+                                            win.pending_cred_auth = Some((
+                                                client_id,
+                                                req_id.clone(),
+                                                steam_id,
+                                                code_type,
+                                            ));
+                                            win.login.status_text.clear();
+                                            win.login.error_text = None;
+                                            win.login.guard_prompt = Some(prompt.to_string());
+                                            win.login.active_field = LoginField::GuardCode;
+                                            win.login.step = LoginStep::SteamGuard;
+                                            let _ = win_handle.update(cx, |_, window, _| {
+                                                win.resize_for_state(window);
+                                            });
+                                            cx.notify();
+                                        });
+
+                                        for _ in 0..60 {
+                                            cx.background_executor().timer(interval).await;
+                                            let still_guard = this
+                                                .read_with(cx, |win, _| {
+                                                    win.login.step == LoginStep::SteamGuard
+                                                })
+                                                .unwrap_or(false);
+                                            if !still_guard {
+                                                break;
+                                            }
+                                            let r_id = req_id.clone();
+                                            if let Ok(poll) = cx
+                                                .background_executor()
+                                                .spawn(async move {
+                                                    steam_net::auth_qr::poll_qr_auth_session_live(
+                                                        client_id, &r_id,
+                                                    )
+                                                })
+                                                .await
+                                            {
+                                                if let (Some(acc), Some(_tok)) =
+                                                    (poll.account_name, poll.refresh_token)
+                                                {
+                                                    let _ = this.update(cx, |win, cx| {
+                                                        persist_session_marker(
+                                                            &win.paths.config_dir,
+                                                            &acc,
+                                                        );
+                                                        win.login.username = acc;
+                                                        win.login.step = LoginStep::LibrarySetup;
+                                                        win.login.error_text = None;
+                                                        let _ =
+                                                            win_handle.update(cx, |_, window, _| {
+                                                                win.resize_for_state(window);
+                                                            });
+                                                        cx.notify();
+                                                    });
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        let client_id = challenge.client_id;
+                                        let req_id = challenge.request_id;
+                                        let poll = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                steam_net::auth_qr::poll_qr_auth_session_live(
+                                                    client_id, &req_id,
+                                                )
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |win, cx| {
+                                            win.login.status_text.clear();
+                                            if let Ok(p) = poll {
+                                                let acc = p
+                                                    .account_name
+                                                    .unwrap_or_else(|| win.login.username.clone());
+                                                persist_session_marker(&win.paths.config_dir, &acc);
+                                                win.login.username = acc;
+                                                win.login.step = LoginStep::LibrarySetup;
+                                            } else {
+                                                win.login.error_text = Some(
+                                                    "Could not complete Steam session.".to_string(),
+                                                );
+                                            }
+                                            let _ = win_handle.update(cx, |_, window, _| {
+                                                win.resize_for_state(window);
+                                            });
+                                            cx.notify();
+                                        });
+                                    }
+                                }
+                                Err(err) => {
+                                    let _ = this.update(cx, |win, cx| {
+                                        win.login.status_text.clear();
+                                        win.login.error_text = Some(err);
+                                        let _ = win_handle.update(cx, |_, window, _| {
+                                            win.resize_for_state(window);
+                                        });
+                                        cx.notify();
+                                    });
+                                }
+                            }
+                        })
+                        .detach();
+                        return;
                     }
                     LoginStep::SteamGuard => {
                         if self.login.guard_code.trim().len() != 5 {
                             self.login.error_text =
                                 Some("Enter the 5-character Steam Guard code.".to_string());
-                        } else {
-                            let account = if self.login.username.trim().is_empty() {
-                                self.login
-                                    .detected_steam_account
-                                    .clone()
-                                    .unwrap_or_else(|| "dasher".to_string())
-                            } else {
-                                self.login.username.clone()
-                            };
-                            persist_session_marker(&self.paths.config_dir, &account);
-                            self.login.error_text = None;
-                            self.login.step = LoginStep::LibrarySetup;
                             self.resize_for_state(window);
+                            cx.notify();
+                            return;
+                        }
+                        if let Some((client_id, req_id, steam_id, code_type)) =
+                            self.pending_cred_auth.clone()
+                        {
+                            let code = self.login.guard_code.trim().to_string();
+                            self.login.error_text = None;
+                            self.login.status_text = "Verifying Steam Guard code...".to_string();
+                            self.resize_for_state(window);
+                            cx.notify();
+
+                            let win_handle = window.window_handle();
+                            cx.spawn(async move |this, cx| {
+                                let submit_res = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        steam_net::auth_credentials::submit_steam_guard_code_live(
+                                            client_id, steam_id, &code, code_type,
+                                        )?;
+                                        steam_net::auth_qr::poll_qr_auth_session_live(
+                                            client_id, &req_id,
+                                        )
+                                    })
+                                    .await;
+
+                                let _ = this.update(cx, |win, cx| {
+                                    win.login.status_text.clear();
+                                    match submit_res {
+                                        Ok(poll) if poll.refresh_token.is_some() => {
+                                            let acc = poll
+                                                .account_name
+                                                .unwrap_or_else(|| win.login.username.clone());
+                                            persist_session_marker(&win.paths.config_dir, &acc);
+                                            win.login.username = acc;
+                                            win.login.step = LoginStep::LibrarySetup;
+                                        }
+                                        Ok(_) => {
+                                            win.login.error_text = Some(
+                                                "Invalid or expired Steam Guard code.".to_string(),
+                                            );
+                                        }
+                                        Err(err) => {
+                                            win.login.error_text = Some(err);
+                                        }
+                                    }
+                                    let _ = win_handle.update(cx, |_, window, _| {
+                                        win.resize_for_state(window);
+                                    });
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                            return;
                         }
                     }
                     LoginStep::LibrarySetup => {}
@@ -1803,7 +2001,9 @@ impl LoginWindow {
                     self.login.guard_code.pop();
                 }
             }
-            self.login.error_text = None;
+            if self.login.error_text.take().is_some() {
+                self.resize_for_state(window);
+            }
             cx.notify();
             return;
         }

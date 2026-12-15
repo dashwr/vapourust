@@ -251,4 +251,268 @@ mod tests {
             &CredentialsAuthState::Failed("invalid credentials".to_string())
         );
     }
+
+    #[test]
+    fn encrypts_password_with_rsa_public_key() {
+        use rsa::traits::PublicKeyParts as _;
+        let mut rng = rand::thread_rng();
+        let priv_key = rsa::RsaPrivateKey::new(&mut rng, 1024).expect("keygen");
+        let pub_key = priv_key.to_public_key();
+        let info = RsaPublicKeyInfo {
+            modulus_hex: format!("{:x}", pub_key.n()),
+            exponent_hex: format!("{:x}", pub_key.e()),
+            timestamp: 123456,
+        };
+        let b64 = encrypt_steam_password_b64(&info, "hunter2").expect("encrypt");
+        assert!(!b64.is_empty());
+    }
+}
+
+/// Live Steam `BeginAuthSessionViaCredentials/v1` challenge payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveCredentialsChallenge {
+    pub client_id: u64,
+    pub request_id: String,
+    pub steam_id: u64,
+    pub interval: f64,
+    pub confirmation_types: Vec<u32>,
+}
+
+fn push_varint(buf: &mut Vec<u8>, mut v: u64) {
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            buf.push(byte);
+            break;
+        }
+        buf.push(byte | 0x80);
+    }
+}
+
+fn push_bytes_field(buf: &mut Vec<u8>, field_num: u32, data: &[u8]) {
+    push_varint(buf, ((field_num as u64) << 3) | 2);
+    push_varint(buf, data.len() as u64);
+    buf.extend_from_slice(data);
+}
+
+fn push_varint_field(buf: &mut Vec<u8>, field_num: u32, val: u64) {
+    push_varint(buf, (field_num as u64) << 3);
+    push_varint(buf, val);
+}
+
+fn push_fixed64_field(buf: &mut Vec<u8>, field_num: u32, val: u64) {
+    push_varint(buf, ((field_num as u64) << 3) | 1);
+    buf.extend_from_slice(&val.to_le_bytes());
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64[((n >> 18) & 63) as usize] as char);
+        out.push(B64[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            B64[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Encrypts a Steam password using the server RSA public key and returns base64 ciphertext.
+pub fn encrypt_steam_password_b64(
+    rsa_key: &RsaPublicKeyInfo,
+    password: &str,
+) -> Result<String, String> {
+    use rsa::BigUint;
+    let n = BigUint::parse_bytes(rsa_key.modulus_hex.trim().as_bytes(), 16)
+        .ok_or_else(|| "invalid RSA modulus hex".to_owned())?;
+    let e = BigUint::parse_bytes(rsa_key.exponent_hex.trim().as_bytes(), 16)
+        .ok_or_else(|| "invalid RSA exponent hex".to_owned())?;
+    let pub_key =
+        rsa::RsaPublicKey::new(n, e).map_err(|err| format!("invalid RSA public key: {err}"))?;
+    let mut rng = rand::thread_rng();
+    let encrypted = pub_key
+        .encrypt(&mut rng, rsa::Pkcs1v15Encrypt, password.as_bytes())
+        .map_err(|err| format!("RSA encryption failed: {err}"))?;
+    Ok(b64_encode(&encrypted))
+}
+
+/// Fetches Steam's RSA public key for `account_name`.
+pub fn fetch_rsa_public_key_live(account_name: &str) -> Result<RsaPublicKeyInfo, String> {
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "10",
+            "-G",
+            "https://api.steampowered.com/IAuthenticationService/GetPasswordRSAPublicKey/v1/?format=json",
+            "--data-urlencode",
+            &format!("account_name={account_name}"),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run curl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "curl failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let v: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("invalid RSA key JSON: {e}"))?;
+    let resp = v
+        .get("response")
+        .ok_or_else(|| "missing response object".to_owned())?;
+    let modulus_hex = resp
+        .get("publickey_mod")
+        .and_then(|s| s.as_str())
+        .ok_or_else(|| "missing publickey_mod".to_owned())?
+        .to_owned();
+    let exponent_hex = resp
+        .get("publickey_exp")
+        .and_then(|s| s.as_str())
+        .ok_or_else(|| "missing publickey_exp".to_owned())?
+        .to_owned();
+    let timestamp = resp
+        .get("timestamp")
+        .and_then(|t| t.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| resp.get("timestamp").and_then(|t| t.as_u64()))
+        .ok_or_else(|| "missing RSA timestamp".to_owned())?;
+    Ok(RsaPublicKeyInfo {
+        modulus_hex,
+        exponent_hex,
+        timestamp,
+    })
+}
+
+/// Starts a live credentials authentication session against Steam's `IAuthenticationService`.
+pub fn begin_credentials_auth_live(
+    account_name: &str,
+    password: &str,
+    remember_me: bool,
+) -> Result<LiveCredentialsChallenge, String> {
+    let rsa_key = fetch_rsa_public_key_live(account_name)?;
+    let encrypted_pw = encrypt_steam_password_b64(&rsa_key, password)?;
+
+    let mut msg = Vec::new();
+    push_bytes_field(&mut msg, 1, b"vapourust");
+    push_bytes_field(&mut msg, 2, account_name.as_bytes());
+    push_bytes_field(&mut msg, 3, encrypted_pw.as_bytes());
+    push_varint_field(&mut msg, 4, rsa_key.timestamp);
+    push_varint_field(&mut msg, 5, u64::from(remember_me));
+    push_varint_field(&mut msg, 6, 1); // k_EAuthTokenPlatformType_SteamClient
+    push_varint_field(&mut msg, 7, if remember_me { 1 } else { 2 });
+    push_bytes_field(&mut msg, 8, b"Client");
+
+    let b64 = b64_encode(&msg);
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "10",
+            "-X",
+            "POST",
+            "https://api.steampowered.com/IAuthenticationService/BeginAuthSessionViaCredentials/v1/?format=json",
+            "--data-urlencode",
+            &format!("input_protobuf_encoded={b64}"),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run curl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "curl failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let v: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("invalid auth JSON: {e}"))?;
+    let resp = v
+        .get("response")
+        .ok_or_else(|| "Invalid account name or password.".to_owned())?;
+    let client_id = resp
+        .get("client_id")
+        .and_then(|c| c.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| resp.get("client_id").and_then(|c| c.as_u64()))
+        .ok_or_else(|| "Invalid account name or password.".to_owned())?;
+    let request_id = resp
+        .get("request_id")
+        .and_then(|r| r.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Invalid account name or password.".to_owned())?
+        .to_owned();
+    let steam_id = resp
+        .get("steamid")
+        .and_then(|s| s.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| resp.get("steamid").and_then(|s| s.as_u64()))
+        .unwrap_or(0);
+    let interval = resp.get("interval").and_then(|i| i.as_f64()).unwrap_or(5.0);
+    let confirmation_types = resp
+        .get("allowed_confirmations")
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.get("confirmation_type").and_then(|t| t.as_u64()))
+                .map(|t| t as u32)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(LiveCredentialsChallenge {
+        client_id,
+        request_id,
+        steam_id,
+        interval,
+        confirmation_types,
+    })
+}
+
+/// Submits a Steam Guard code for an active credentials authentication session.
+pub fn submit_steam_guard_code_live(
+    client_id: u64,
+    steam_id: u64,
+    code: &str,
+    code_type: u32,
+) -> Result<(), String> {
+    let mut msg = Vec::new();
+    push_varint_field(&mut msg, 1, client_id);
+    push_fixed64_field(&mut msg, 2, steam_id);
+    push_bytes_field(&mut msg, 3, code.trim().as_bytes());
+    push_varint_field(&mut msg, 4, u64::from(code_type));
+
+    let b64 = b64_encode(&msg);
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "10",
+            "-X",
+            "POST",
+            "https://api.steampowered.com/IAuthenticationService/UpdateAuthSessionWithSteamGuardCode/v1/?format=json",
+            "--data-urlencode",
+            &format!("input_protobuf_encoded={b64}"),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run curl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "curl failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
 }
