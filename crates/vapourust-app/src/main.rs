@@ -1514,6 +1514,7 @@ struct LoginWindow {
     colors: vapourust_ui::theme::ThemeColors,
     login: LoginViewState,
     sound: SoundPlayer,
+    qr_session_seq: u64,
 }
 
 impl LoginWindow {
@@ -1543,11 +1544,6 @@ impl LoginWindow {
             }
         };
 
-        let qr_modules =
-            steam_net::auth_qr::QrMatrix::from_url("https://s.team/q/1/vapourust-initial-qr")
-                .ok()
-                .map(|qr| (qr.width, qr.modules));
-
         Self {
             paths,
             config,
@@ -1555,14 +1551,107 @@ impl LoginWindow {
             login: LoginViewState {
                 step: LoginStep::SignIn,
                 username: detected_account.clone().unwrap_or_default(),
-                qr_modules,
+                qr_modules: None,
+                status_text: "Requesting QR from Steam...".to_string(),
                 detected_steam_account: detected_account,
                 detected_steam_library,
                 remember_me: true,
                 ..LoginViewState::default()
             },
             sound: SoundPlayer::with_steam_root(true, steam_root),
+            qr_session_seq: 0,
         }
+    }
+
+    fn start_live_qr(&mut self, cx: &mut Context<Self>) {
+        self.qr_session_seq = self.qr_session_seq.wrapping_add(1);
+        let seq = self.qr_session_seq;
+        self.login.qr_modules = None;
+        self.login.status_text = "Requesting QR from Steam...".to_string();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let challenge_res = cx
+                .background_executor()
+                .spawn(async { steam_net::auth_qr::begin_qr_auth_session_live("vapourust") })
+                .await;
+
+            let challenge = match challenge_res {
+                Ok(c) => c,
+                Err(err) => {
+                    let _ = this.update(cx, |win, cx| {
+                        if win.qr_session_seq == seq {
+                            win.login.qr_modules = None;
+                            win.login.status_text = format!("QR unavailable: {err}");
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+            };
+
+            if let Ok(qr) = steam_net::auth_qr::QrMatrix::from_url(&challenge.challenge_url) {
+                let _ = this.update(cx, |win, cx| {
+                    if win.qr_session_seq == seq {
+                        win.login.qr_modules = Some((qr.width, qr.modules));
+                        win.login.status_text.clear();
+                        cx.notify();
+                    }
+                });
+            }
+
+            let interval = Duration::from_secs((challenge.interval.max(5.0)) as u64);
+            let client_id = challenge.client_id;
+            let request_id = challenge.request_id;
+
+            for _ in 0..60 {
+                cx.background_executor().timer(interval).await;
+
+                let still_active = this
+                    .read_with(cx, |win, _| {
+                        win.qr_session_seq == seq && win.login.step == LoginStep::SignIn
+                    })
+                    .unwrap_or(false);
+                if !still_active {
+                    break;
+                }
+
+                let req_id_clone = request_id.clone();
+                let poll_res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        steam_net::auth_qr::poll_qr_auth_session_live(client_id, &req_id_clone)
+                    })
+                    .await;
+
+                if let Ok(poll) = poll_res {
+                    if let Some(new_url) = poll.new_challenge_url {
+                        if let Ok(qr) = steam_net::auth_qr::QrMatrix::from_url(&new_url) {
+                            let _ = this.update(cx, |win, cx| {
+                                if win.qr_session_seq == seq {
+                                    win.login.qr_modules = Some((qr.width, qr.modules));
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    }
+                    if let (Some(account), Some(_refresh)) = (poll.account_name, poll.refresh_token)
+                    {
+                        let _ = this.update(cx, |win, cx| {
+                            if win.qr_session_seq == seq {
+                                persist_session_marker(&win.paths.config_dir, &account);
+                                win.login.username = account;
+                                win.login.step = LoginStep::LibrarySetup;
+                                win.login.status_text.clear();
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     fn resize_for_state(&self, window: &mut Window) {
@@ -1602,12 +1691,7 @@ impl LoginWindow {
             }
             UiAction::TriggerDemoQr => {
                 self.sound.play(UiSound::Confirm);
-                let url = format!("https://s.team/q/1/vapourust-{}", self.login.anim_seq);
-                self.login.anim_seq = self.login.anim_seq.wrapping_add(1);
-                if let Ok(qr) = steam_net::auth_qr::QrMatrix::from_url(&url) {
-                    self.login.qr_modules = Some((qr.width, qr.modules));
-                }
-                cx.notify();
+                self.start_live_qr(cx);
             }
             UiAction::SubmitDemoLogin => {
                 self.sound.play(UiSound::Confirm);
@@ -1778,7 +1862,13 @@ fn main() {
                         app_id: Some("vapourust".to_string()),
                         ..Default::default()
                     },
-                    move |_, cx| cx.new(|_| LoginWindow::new(init_paths, init_cfg)),
+                    move |_, cx| {
+                        cx.new(|cx| {
+                            let mut w = LoginWindow::new(init_paths, init_cfg);
+                            w.start_live_qr(cx);
+                            w
+                        })
+                    },
                 );
                 cx.spawn(async move |cx| {
                     if let Err(err) = opening.await {
