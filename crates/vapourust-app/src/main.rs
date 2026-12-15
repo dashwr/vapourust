@@ -5,10 +5,11 @@ mod webview_router;
 
 use config::{AppConfig, AppMode, AppPaths};
 use gpui::{
-    div, prelude::*, px, rgb, size, App, Bounds, Context, SharedString, Window, WindowBounds,
-    WindowOptions,
+    div, ease_out_quint, prelude::*, px, rgb, size, Animation, AnimationExt as _, App, Bounds,
+    Context, SharedString, Window, WindowBounds, WindowOptions,
 };
 use std::rc::Rc;
+use std::time::Duration;
 use steam_local::discovery::discover_steam_install;
 use steam_local::library::LocalLibraryIndex;
 use steam_social::chat::{ChatAttachment, ChatEngine};
@@ -939,6 +940,15 @@ impl Render for VapourustShell {
                     }),
             );
 
+        let nav_anim_key: u64 = match self.nav {
+            NavTab::Library => 1,
+            NavTab::Store => 2,
+            NavTab::Community => 3,
+            NavTab::Profile => 4,
+            NavTab::Downloads => 5,
+            NavTab::Friends => 6,
+        };
+
         let mut root = div()
             .relative()
             .size_full()
@@ -949,14 +959,13 @@ impl Render for VapourustShell {
             .text_color(rgb(c.text_primary))
             .child(top_menu_bar)
             .child(nav_bar)
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .overflow_hidden()
-                    .flex()
-                    .child(main_content),
-            )
+            .child(div().flex_1().w_full().overflow_hidden().flex().child(
+                div().size_full().flex().child(main_content).with_animation(
+                    ("desktop-nav-transition", nav_anim_key),
+                    Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 10.0)),
+                ),
+            ))
             .child(bottom_bar);
 
         if let Some(menu_overlay) = render_menu_overlay(&self.menus, c, &on_action) {

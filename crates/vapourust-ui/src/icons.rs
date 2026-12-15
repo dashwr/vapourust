@@ -49,12 +49,13 @@ pub enum IconId {
     Pencil,
     ArrowLeft,
     Info,
+    AlertTriangle,
     SteamAvatarDefault,
 }
 
 impl IconId {
     /// All supported [`IconId`] variants in declaration order.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::Home,
         Self::Library,
         Self::Store,
@@ -98,6 +99,7 @@ impl IconId {
         Self::Pencil,
         Self::ArrowLeft,
         Self::Info,
+        Self::AlertTriangle,
         Self::SteamAvatarDefault,
     ];
 
@@ -232,6 +234,9 @@ impl IconId {
             }
             Self::Info => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>"#
+            }
+            Self::AlertTriangle => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>"#
             }
             Self::SteamAvatarDefault => {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none"><rect width="24" height="24" rx="2" fill="#2d333d"/><path d="M9.1 9.2a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4.3" stroke="#9aa4b2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="17.8" r="1.15" fill="#9aa4b2"/></svg>"##

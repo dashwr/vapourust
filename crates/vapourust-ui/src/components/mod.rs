@@ -347,6 +347,8 @@ pub fn segmented_bar(segments: &[(u32, f32)], colors: &ThemeColors) -> Div {
 pub fn modal_shell(title: impl Into<SharedString>, body: Div, colors: &ThemeColors) -> Div {
     div()
         .w(px(480.0))
+        .max_w_full()
+        .overflow_hidden()
         .p(px(24.0))
         .rounded(px(12.0))
         .bg(rgb(colors.bg_elevated))
@@ -357,12 +359,14 @@ pub fn modal_shell(title: impl Into<SharedString>, body: Div, colors: &ThemeColo
         .gap(px(16.0))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .text_base()
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(colors.text_primary))
                 .child(title.into()),
         )
-        .child(body)
+        .child(body.w_full().min_w_0())
 }
 
 /// Centered notice/explanation modal for actions that are stubbed or pending a later stage.
@@ -372,15 +376,25 @@ pub fn render_notice_modal(
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> impl IntoElement {
+    use std::hash::{Hash, Hasher};
+
     let on_backdrop = on_action.clone();
     let on_close = on_action.clone();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    title.hash(&mut hasher);
+    reason.hash(&mut hasher);
+    let modal_hash = hasher.finish();
 
     let body = div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(16.0))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_start()
@@ -390,23 +404,28 @@ pub fn render_notice_modal(
                 .bg(rgb(colors.bg_surface))
                 .border_1()
                 .border_color(rgb(colors.bg_surface_alt))
-                .child(icon_svg(IconId::Info, 18.0, colors.accent))
+                .child(div().flex_shrink_0().pt(px(1.0)).child(icon_svg(
+                    IconId::Info,
+                    18.0,
+                    colors.accent,
+                )))
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .text_sm()
                         .text_color(rgb(colors.text_secondary))
                         .child(SharedString::from(reason.to_string())),
                 ),
         )
-        .child(div().flex().flex_row().justify_end().child(
+        .child(div().w_full().flex().flex_row().justify_end().child(
             btn_primary("notice-modal-ok", "OK", colors).on_click(move |_ev, win, cx| {
                 on_close(UiAction::DismissNotice, win, cx);
             }),
         ));
 
     div()
-        .id("notice-modal-backdrop")
+        .id(("notice-modal-backdrop", modal_hash))
         .absolute()
         .inset_0()
         .occlude()
@@ -414,21 +433,27 @@ pub fn render_notice_modal(
         .flex()
         .items_center()
         .justify_center()
+        .p(px(24.0))
         .on_click(move |_ev, win, cx| {
             on_backdrop(UiAction::DismissNotice, win, cx);
         })
+        .with_animation(
+            ("notice-backdrop-fade", modal_hash),
+            Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta),
+        )
         .child(
             div()
-                .id("notice-modal-card")
+                .id(("notice-modal-card", modal_hash))
                 .occlude()
                 .on_click(|_ev, _win, cx| {
                     cx.stop_propagation();
                 })
                 .child(modal_shell(title.to_string(), body, colors))
                 .with_animation(
-                    "notice-modal-fade",
-                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta),
+                    ("notice-modal-slide", modal_hash),
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 14.0)),
                 ),
         )
 }

@@ -1,6 +1,9 @@
 use crate::actions::{OnAction, UiAction};
 use crate::theme::ThemeColors;
-use gpui::{div, prelude::*, px, rgb, Div, SharedString};
+use gpui::{
+    div, ease_out_quint, prelude::*, px, rgb, Animation, AnimationExt as _, Div, SharedString,
+};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuId {
@@ -278,7 +281,28 @@ pub fn render_menu_overlay(
         }
     }
 
-    Some(div().absolute().inset_0().child(backdrop).child(panel))
+    let menu_anim_id = match menu_id {
+        MenuId::Steam => 1u64,
+        MenuId::View => 2,
+        MenuId::Friends => 3,
+        MenuId::Games => 4,
+        MenuId::Help => 5,
+        MenuId::UserStatus => 6,
+        MenuId::GameContext => 7,
+        MenuId::Attachment => 8,
+    };
+
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .child(backdrop)
+            .child(panel.with_animation(
+                ("menu-panel-open", menu_anim_id),
+                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
+            )),
+    )
 }
 
 fn render_menu_item_row(

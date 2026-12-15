@@ -196,13 +196,13 @@ pub fn render_deck_mode(
             .child(render_downloads_page(colors)),
     };
 
-    let page_key = match state.page {
-        DeckPage::Home => 0u32,
+    let page_key: u64 = match state.page {
+        DeckPage::Home => 0,
         DeckPage::Library => 1,
-        DeckPage::GameDetail(id) => 10_000 + id,
-        DeckPage::Settings => 2,
-        DeckPage::Friends => 3,
-        DeckPage::Downloads => 4,
+        DeckPage::GameDetail(app_id) => 10_000 + u64::from(app_id),
+        DeckPage::Settings => 3,
+        DeckPage::Friends => 4,
+        DeckPage::Downloads => 5,
     };
 
     let content_area = div()
@@ -221,9 +221,9 @@ pub fn render_deck_mode(
                 .flex_col()
                 .child(page_content)
                 .with_animation(
-                    ("deck-page-fade", page_key),
-                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(0.65 + 0.35 * delta),
+                    ("deck-page-transition", page_key),
+                    Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 12.0)),
                 ),
         );
 
@@ -1016,7 +1016,7 @@ fn render_steam_menu_overlay(
                 .child(drawer)
                 .with_animation(
                     "steam-menu-slide",
-                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
                     |el, delta| el.ml(px(-260.0 * (1.0 - delta))).opacity(delta),
                 ),
         )
@@ -1029,7 +1029,12 @@ fn render_steam_menu_overlay(
                 .bg(rgba(0x00000099))
                 .on_click(move |_ev, win, cx| {
                     on_backdrop(UiAction::CloseSteamMenu, win, cx);
-                }),
+                })
+                .with_animation(
+                    "steam-menu-backdrop-fade",
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta),
+                ),
         )
 }
 
@@ -1161,7 +1166,7 @@ fn render_quick_access_overlay(
                 .child(rail)
                 .with_animation(
                     "qam-slide",
-                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
                     |el, delta| el.mr(px(-360.0 * (1.0 - delta))).opacity(delta),
                 ),
         )
