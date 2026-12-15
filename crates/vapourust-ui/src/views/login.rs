@@ -1,7 +1,9 @@
 //! Steam authentication view supporting credentials, Steam Guard, and QR login.
 
+use crate::actions::{OnAction, UiAction};
+use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
-use gpui::{div, prelude::*, px, rgb, Div};
+use gpui::{div, prelude::*, px, rgb, Div, SharedString};
 
 /// Active authentication method in the login view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -22,7 +24,11 @@ pub struct LoginViewState {
 }
 
 /// Renders the flat Steam login card with Credentials/QR tabs, QR matrix, and status feedback.
-pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
+pub fn render_login_view(
+    state: &LoginViewState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
     let mut card = div()
         .flex()
         .flex_col()
@@ -36,23 +42,57 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
         .text_color(rgb(colors.text_primary));
 
     // Header
+    let on_close = on_action.clone();
+    let close_btn = div()
+        .id("login-close-btn")
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(4.0))
+        .bg(rgb(colors.bg_surface_alt))
+        .border_1()
+        .border_color(rgb(colors.bg_elevated))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            on_close(UiAction::CloseLogin, win, cx);
+        })
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .child(icon_svg(IconId::X, 12.0, colors.text_secondary))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .child("Close"),
+        );
+
     card = card.child(
         div()
             .flex()
-            .flex_col()
-            .gap(px(4.0))
+            .flex_row()
+            .justify_between()
+            .items_start()
             .child(
                 div()
-                    .text_lg()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("Sign in to Steam"),
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Sign in to Steam"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(colors.text_secondary))
+                            .child("vapourust native client"),
+                    ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(colors.text_secondary))
-                    .child("vapourust native client"),
-            ),
+            .child(close_btn),
     );
 
     // Mode tabs
@@ -61,8 +101,22 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
     let tabs = div()
         .flex()
         .gap(px(8.0))
-        .child(mode_tab("Credentials", creds_active, colors))
-        .child(mode_tab("QR Code", qr_active, colors));
+        .child(mode_tab(
+            "login-tab-credentials",
+            "Credentials",
+            LoginMode::Credentials,
+            creds_active,
+            colors,
+            on_action,
+        ))
+        .child(mode_tab(
+            "login-tab-qr",
+            "QR Code",
+            LoginMode::QrCode,
+            qr_active,
+            colors,
+            on_action,
+        ));
     card = card.child(tabs);
 
     // Mode body
@@ -103,13 +157,15 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
                             div()
                                 .text_xs()
                                 .text_color(rgb(colors.text_secondary))
-                                .child(prompt.clone()),
+                                .child(SharedString::from(prompt.clone())),
                         ),
                 );
             }
 
+            let on_submit = on_action.clone();
             form = form.child(
                 div()
+                    .id("login-submit-btn")
                     .flex()
                     .items_center()
                     .justify_center()
@@ -119,6 +175,11 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(colors.bg_window))
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.9))
+                    .on_click(move |_ev, win, cx| {
+                        on_submit(UiAction::SubmitDemoLogin, win, cx);
+                    })
                     .child("Sign In"),
             );
 
@@ -142,6 +203,25 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
                     .child("Generating QR code..."),
             };
 
+            let on_qr = on_action.clone();
+            let generate_btn = div()
+                .id("login-generate-qr-btn")
+                .px(px(16.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
+                .bg(rgb(colors.bg_elevated))
+                .border_1()
+                .border_color(rgb(colors.bg_surface_alt))
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(colors.text_primary))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.bg_surface_alt)))
+                .on_click(move |_ev, win, cx| {
+                    on_qr(UiAction::TriggerDemoQr, win, cx);
+                })
+                .child("Generate QR");
+
             card = card.child(
                 div()
                     .flex()
@@ -154,7 +234,8 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
                             .text_xs()
                             .text_color(rgb(colors.text_secondary))
                             .child("Scan with the Steam Mobile App to sign in."),
-                    ),
+                    )
+                    .child(generate_btn),
             );
         }
     }
@@ -168,7 +249,7 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
                 .bg(rgb(colors.bg_input))
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
-                .child(state.status_text.clone()),
+                .child(SharedString::from(state.status_text.clone())),
         );
     }
 
@@ -181,8 +262,17 @@ pub fn render_login_view(state: &LoginViewState, colors: &ThemeColors) -> Div {
         .child(card)
 }
 
-fn mode_tab(label: &str, active: bool, colors: &ThemeColors) -> Div {
+fn mode_tab(
+    id: &'static str,
+    label: &str,
+    mode: LoginMode,
+    active: bool,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let on_click = on_action.clone();
     let mut el = div()
+        .id(id)
         .flex_1()
         .flex()
         .items_center()
@@ -190,7 +280,11 @@ fn mode_tab(label: &str, active: bool, colors: &ThemeColors) -> Div {
         .py(px(8.0))
         .rounded(px(4.0))
         .text_sm()
-        .child(label.to_string());
+        .cursor_pointer()
+        .on_click(move |_ev, win, cx| {
+            on_click(UiAction::SetLoginMode(mode), win, cx);
+        })
+        .child(SharedString::from(label.to_string()));
 
     if active {
         el = el
@@ -200,7 +294,8 @@ fn mode_tab(label: &str, active: bool, colors: &ThemeColors) -> Div {
     } else {
         el = el
             .bg(rgb(colors.bg_surface_alt))
-            .text_color(rgb(colors.text_secondary));
+            .text_color(rgb(colors.text_secondary))
+            .hover(|s| s.bg(rgb(colors.bg_elevated)));
     }
     el
 }

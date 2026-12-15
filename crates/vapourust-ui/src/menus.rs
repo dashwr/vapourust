@@ -1,3 +1,7 @@
+use crate::actions::{OnAction, UiAction};
+use crate::theme::ThemeColors;
+use gpui::{div, prelude::*, px, rgb, Div, SharedString};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuId {
     Steam,
@@ -192,6 +196,145 @@ impl MenuState {
             ],
         }
     }
+}
+
+/// Renders an interactive full-window backdrop and positioned flat dropdown panel when a menu is active.
+pub fn render_menu_overlay(
+    state: &MenuState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Option<Div> {
+    let menu_id = state.active_menu?;
+    let on_close = on_action.clone();
+
+    let backdrop = div()
+        .id("menu-backdrop")
+        .absolute()
+        .inset_0()
+        .on_click(move |_ev, win, cx| {
+            on_close(UiAction::CloseMenu, win, cx);
+        });
+
+    let mut panel = div()
+        .id("menu-overlay-panel")
+        .absolute()
+        .w(px(230.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(rgb(colors.bg_elevated))
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .flex()
+        .flex_col()
+        .on_click(|_ev, _win, cx| {
+            cx.stop_propagation();
+        });
+
+    panel = match menu_id {
+        MenuId::Steam => panel.top(px(30.0)).left(px(8.0)),
+        MenuId::View => panel.top(px(30.0)).left(px(64.0)),
+        MenuId::Friends => panel.top(px(30.0)).left(px(112.0)),
+        MenuId::Games => panel.top(px(30.0)).left(px(176.0)),
+        MenuId::Help => panel.top(px(30.0)).left(px(236.0)),
+        MenuId::UserStatus => panel.top(px(68.0)).right(px(16.0)),
+        MenuId::GameContext => panel.top(px(140.0)).left(px(270.0)),
+        MenuId::Attachment => panel.bottom(px(64.0)).right(px(24.0)),
+    };
+
+    let items = MenuState::items_for(menu_id, state.context_app_id);
+    let mut row_idx = 0usize;
+
+    for item in items {
+        if !item.submenu.is_empty() {
+            panel = panel.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(4.0))
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.text_muted))
+                    .child(SharedString::from(item.label.clone())),
+            );
+
+            for sub in &item.submenu {
+                panel = panel.child(render_menu_item_row(row_idx, sub, true, colors, on_action));
+                row_idx += 1;
+            }
+        } else {
+            panel = panel.child(render_menu_item_row(
+                row_idx, &item, false, colors, on_action,
+            ));
+            row_idx += 1;
+        }
+
+        if item.separator_after {
+            panel = panel.child(
+                div()
+                    .my(px(4.0))
+                    .mx(px(8.0))
+                    .h(px(1.0))
+                    .bg(rgb(colors.bg_surface_alt)),
+            );
+        }
+    }
+
+    Some(div().absolute().inset_0().child(backdrop).child(panel))
+}
+
+fn render_menu_item_row(
+    idx: usize,
+    item: &MenuItem,
+    indented: bool,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let text_col = if item.disabled {
+        colors.text_muted
+    } else {
+        colors.text_primary
+    };
+
+    let mut row = div()
+        .id(("menu-item", idx))
+        .pl(if indented { px(20.0) } else { px(12.0) })
+        .pr(px(12.0))
+        .py(px(6.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0));
+
+    if !item.disabled {
+        if let Some(action) = item.action.clone() {
+            let on_item = on_action.clone();
+            row = row
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.bg_surface_alt)))
+                .on_click(move |_ev, win, cx| {
+                    cx.stop_propagation();
+                    on_item(UiAction::ExecuteMenuAction(action.clone()), win, cx);
+                });
+        }
+    }
+
+    row = row.child(
+        div()
+            .text_xs()
+            .text_color(rgb(text_col))
+            .child(SharedString::from(item.label.clone())),
+    );
+
+    if let Some(shortcut) = &item.shortcut {
+        row = row.child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_muted))
+                .child(SharedString::from(shortcut.clone())),
+        );
+    }
+
+    row
 }
 
 #[cfg(test)]
