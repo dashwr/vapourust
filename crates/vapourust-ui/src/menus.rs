@@ -338,6 +338,7 @@ pub fn render_menu_overlay(
         overlay = overlay.child(
             gpui::anchored()
                 .position(gpui::point(px(ax as f32), px(ay as f32)))
+                .snap_to_window_with_margin(px(8.0))
                 .child(animated_panel),
         );
     } else {
