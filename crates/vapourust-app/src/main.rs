@@ -82,10 +82,25 @@ impl VapourustShell {
             .as_ref()
             .map(|a| format!("Signed in as {a}"))
             .unwrap_or_default();
-        let initial_username = saved_account
-            .clone()
-            .or_else(|| detected_account.clone())
-            .unwrap_or_default();
+        let initial_show_login =
+            saved_account.is_none() && std::env::var("VAPOURUST_TEST_MODE").as_deref() != Ok("1");
+        let detected_steam_library = match (&steam_root, &local_index) {
+            (Some(root), Some(idx)) => {
+                let game_count = idx
+                    .games
+                    .iter()
+                    .filter(|g| !is_steam_tool(g.app_id, &g.name))
+                    .count();
+                Some(format!(
+                    "Steam library detected: {} ({game_count} games)",
+                    root.display()
+                ))
+            }
+            (Some(root), None) => Some(format!("Steam folder: {}", root.display())),
+            (None, _) => {
+                Some("No local Steam library found — set path in Settings -> Storage.".to_string())
+            }
+        };
         let mut library = load_local_library_or_demo(install.as_ref(), steam_root.as_deref());
         if library.selected_app_id.is_none() {
             library.selected_app_id = library.games.first().map(|g| g.app_id);
@@ -113,14 +128,18 @@ impl VapourustShell {
             roster: FriendsRoster::sanitized_demo(),
             chat: ChatEngine::sanitized_demo(),
             login: LoginViewState {
-                username: initial_username,
+                username: saved_account
+                    .clone()
+                    .or_else(|| detected_account.clone())
+                    .unwrap_or_default(),
                 status_text: initial_login_status,
                 detected_steam_account: detected_account,
+                detected_steam_library,
                 ..LoginViewState::default()
             },
             menus: MenuState::default(),
             show_settings: false,
-            show_login: false,
+            show_login: initial_show_login,
             user_status: initial_user_status,
             status_toast: None,
             notice: None,
@@ -526,6 +545,11 @@ impl VapourustShell {
                     | GameWebRoute::Guides
                     | GameWebRoute::Support => NavTab::Community,
                 };
+                if std::env::var("VAPOURUST_TEST_MODE").as_deref() != Ok("1") {
+                    let profile_dir = self.webview.host.config().profile_dir.clone();
+                    let _ = vapourust_webview::host::spawn_lightweight_browser(&url, &profile_dir);
+                    self.status_toast = Some(format!("Opening {} in Chromium...", route.label()));
+                }
                 if self.has_controller() {
                     self.webview.open_url(&url);
                     self.push_deck_page(DeckPage::WebView);
@@ -1663,4 +1687,14 @@ fn load_session_marker(config_dir: &std::path::Path) -> Option<String> {
         }
     }
     None
+}
+
+fn is_steam_tool(app_id: u32, name: &str) -> bool {
+    if matches!(app_id, 228980 | 1070560 | 1391110 | 1628350 | 250820) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("proton")
+        || lower.starts_with("steam linux runtime")
+        || lower.contains("steamworks common redistributables")
 }
