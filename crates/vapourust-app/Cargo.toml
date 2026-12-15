@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 vapourust-ui.workspace = true
+vapourust-webview.workspace = true
 steam-local.workspace = true
 steam-net.workspace = true
 gpui.workspace = true

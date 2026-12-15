@@ -5420,6 +5420,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vapourust-ui",
+ "vapourust-webview",
 ]
 
 [[package]]
