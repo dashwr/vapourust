@@ -59,45 +59,53 @@ pub fn render_login_view(
         LoginStep::LibrarySetup => render_library_setup_step(state, colors, on_action),
     };
 
+    let on_create = on_action.clone();
+    let footer = div()
+        .w_full()
+        .px(px(32.0))
+        .py(px(12.0))
+        .bg(rgb(colors.bg_surface))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_muted))
+                .child("Don't have a Steam account?"),
+        )
+        .child(
+            div()
+                .id("login-create-account-link")
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .cursor_pointer()
+                .hover(|s| s.text_color(rgb(colors.text_primary)))
+                .on_click(move |_, win, cx| {
+                    on_create(
+                        UiAction::OpenExternalWeb(
+                            "https://store.steampowered.com/join/".to_string(),
+                        ),
+                        win,
+                        cx,
+                    );
+                })
+                .child("Create a Free Account"),
+        );
+
     div()
         .flex()
         .flex_col()
         .size_full()
-        .p(px(28.0))
-        .gap(px(18.0))
         .bg(rgb(colors.bg_window))
         .text_color(rgb(colors.text_primary))
         .child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(icon_svg(IconId::SteamAvatarDefault, 22.0, colors.accent))
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .child("Sign in to Steam"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(colors.text_muted))
-                        .child("vapourust"),
-                ),
-        )
-        .child(
-            div()
                 .flex_1()
                 .w_full()
+                .px(px(32.0))
+                .py(px(24.0))
                 .flex()
                 .flex_col()
                 .child(body)
@@ -107,6 +115,7 @@ pub fn render_login_view(
                     |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 8.0)),
                 ),
         )
+        .child(footer)
 }
 
 fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: &OnAction) -> Div {
@@ -131,7 +140,7 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
             div()
                 .w(px(16.0))
                 .h(px(16.0))
-                .rounded(px(3.0))
+                .rounded(px(2.0))
                 .bg(rgb(if state.remember_me {
                     colors.accent
                 } else {
@@ -160,9 +169,9 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
     let on_submit = on_action.clone();
     let sign_in_btn = div()
         .id("login-submit-btn")
-        .w_full()
-        .py(px(10.0))
-        .rounded(px(4.0))
+        .w(px(220.0))
+        .h(px(40.0))
+        .rounded(px(3.0))
         .bg(rgb(colors.accent))
         .flex()
         .items_center()
@@ -177,6 +186,18 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
         })
         .child("Sign in");
 
+    let on_toggle_help = on_action.clone();
+    let help_link = div()
+        .id("login-toggle-help-btn")
+        .text_xs()
+        .text_color(rgb(colors.text_muted))
+        .cursor_pointer()
+        .hover(|s| s.text_color(rgb(colors.text_primary)))
+        .on_click(move |_ev, win, cx| {
+            on_toggle_help(UiAction::LoginToggleHelp, win, cx);
+        })
+        .child("Help, I can't sign in");
+
     let left_col = div()
         .flex_1()
         .flex()
@@ -185,15 +206,26 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
         .child(input_box(
             "SIGN IN WITH ACCOUNT NAME",
             &username_display,
+            true,
             colors,
         ))
-        .child(input_box("PASSWORD", "••••••••", colors))
+        .child(input_box("PASSWORD", "••••••••", false, colors))
         .child(remember_row)
-        .child(sign_in_btn);
+        .child(
+            div()
+                .w_full()
+                .pt(px(4.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(10.0))
+                .child(sign_in_btn)
+                .child(help_link),
+        );
 
     let qr_box = match &state.qr_modules {
         Some((size, modules)) if *size > 0 && modules.len() == size * size => {
-            render_qr_matrix(*size, modules, colors)
+            render_qr_matrix(*size, modules)
         }
         _ => div()
             .flex()
@@ -209,52 +241,62 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
     };
 
     let on_qr = on_action.clone();
-    let refresh_qr_btn = div()
-        .id("login-generate-qr-btn")
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded(px(4.0))
-        .bg(rgb(colors.bg_surface))
-        .text_xs()
-        .text_color(rgb(colors.text_secondary))
-        .cursor_pointer()
-        .hover(|s| {
-            s.bg(rgb(colors.bg_elevated))
-                .text_color(rgb(colors.text_primary))
-        })
-        .on_click(move |_ev, win, cx| {
-            on_qr(UiAction::TriggerDemoQr, win, cx);
-        })
-        .child("Refresh QR");
-
+    let on_qr_click = on_action.clone();
     let right_col = div()
-        .w(px(210.0))
+        .w(px(200.0))
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .child(
             div()
                 .w_full()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(colors.accent))
-                .child("OR SIGN IN WITH QR"),
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(colors.accent))
+                        .child("OR SIGN IN WITH QR"),
+                )
+                .child(
+                    div()
+                        .id("login-generate-qr-btn")
+                        .text_xs()
+                        .text_color(rgb(colors.text_muted))
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(rgb(colors.text_primary)))
+                        .on_click(move |_ev, win, cx| {
+                            on_qr(UiAction::TriggerDemoQr, win, cx);
+                        })
+                        .child("Refresh"),
+                ),
         )
-        .child(qr_box)
+        .child(
+            div()
+                .id("login-qr-matrix-btn")
+                .cursor_pointer()
+                .on_click(move |_ev, win, cx| {
+                    on_qr_click(UiAction::TriggerDemoQr, win, cx);
+                })
+                .child(qr_box),
+        )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(colors.text_secondary))
+                .text_color(rgb(colors.text_muted))
+                .text_center()
                 .child("Use the Steam Mobile App to sign in via QR code"),
-        )
-        .child(refresh_qr_btn);
+        );
 
     let mut container = div().flex().flex_col().gap(px(16.0)).child(
         div()
             .flex()
             .flex_row()
-            .gap(px(28.0))
+            .gap(px(32.0))
             .items_start()
             .child(left_col)
             .child(right_col),
@@ -265,40 +307,13 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
             div()
                 .px(px(10.0))
                 .py(px(6.0))
-                .rounded(px(4.0))
+                .rounded(px(3.0))
                 .bg(rgb(colors.bg_surface))
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
                 .child(SharedString::from(state.status_text.clone())),
         );
     }
-
-    let on_toggle_help = on_action.clone();
-    let help_toggle = div()
-        .id("login-toggle-help-btn")
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .cursor_pointer()
-        .text_xs()
-        .text_color(rgb(colors.text_secondary))
-        .hover(|s| s.text_color(rgb(colors.text_primary)))
-        .on_click(move |_ev, win, cx| {
-            on_toggle_help(UiAction::LoginToggleHelp, win, cx);
-        })
-        .child(icon_svg(
-            if state.show_help {
-                IconId::ChevronDown
-            } else {
-                IconId::ChevronRight
-            },
-            13.0,
-            colors.text_secondary,
-        ))
-        .child("More sign-in options");
-
-    container = container.child(help_toggle);
 
     if state.show_help {
         let on_local_session = on_action.clone();
@@ -312,7 +327,7 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
                     .flex_1()
                     .py(px(8.0))
                     .px(px(12.0))
-                    .rounded(px(4.0))
+                    .rounded(px(3.0))
                     .bg(rgb(colors.bg_surface))
                     .flex()
                     .items_center()
@@ -337,7 +352,7 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
                 .flex_1()
                 .py(px(8.0))
                 .px(px(12.0))
-                .rounded(px(4.0))
+                .rounded(px(3.0))
                 .bg(rgb(colors.bg_surface))
                 .flex()
                 .items_center()
@@ -391,7 +406,7 @@ fn render_steam_guard_step(
                 .flex_col()
                 .gap(px(6.0))
                 .p(px(14.0))
-                .rounded(px(6.0))
+                .rounded(px(4.0))
                 .bg(rgb(colors.bg_surface))
                 .child(
                     div()
@@ -407,7 +422,7 @@ fn render_steam_guard_step(
                         .child(SharedString::from(prompt.to_string())),
                 ),
         )
-        .child(input_box("STEAM GUARD CODE", "• • • • •", colors))
+        .child(input_box("STEAM GUARD CODE", "• • • • •", false, colors))
         .child(
             div()
                 .flex()
@@ -417,9 +432,12 @@ fn render_steam_guard_step(
                     div()
                         .id("login-guard-back-btn")
                         .px(px(16.0))
-                        .py(px(10.0))
-                        .rounded(px(4.0))
+                        .h(px(38.0))
+                        .rounded(px(3.0))
                         .bg(rgb(colors.bg_surface))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_sm()
                         .text_color(rgb(colors.text_secondary))
                         .cursor_pointer()
@@ -433,8 +451,8 @@ fn render_steam_guard_step(
                     div()
                         .id("login-guard-verify-btn")
                         .flex_1()
-                        .py(px(10.0))
-                        .rounded(px(4.0))
+                        .h(px(38.0))
+                        .rounded(px(3.0))
                         .bg(rgb(colors.accent))
                         .flex()
                         .items_center()
@@ -472,7 +490,7 @@ fn render_library_setup_step(
                 .flex_col()
                 .gap(px(6.0))
                 .p(px(14.0))
-                .rounded(px(6.0))
+                .rounded(px(4.0))
                 .bg(rgb(colors.bg_surface))
                 .child(
                     div()
@@ -492,8 +510,8 @@ fn render_library_setup_step(
             div()
                 .id("login-confirm-library-btn")
                 .w_full()
-                .py(px(10.0))
-                .rounded(px(4.0))
+                .h(px(40.0))
+                .rounded(px(3.0))
                 .bg(rgb(colors.accent))
                 .flex()
                 .items_center()
@@ -510,7 +528,7 @@ fn render_library_setup_step(
         )
 }
 
-fn input_box(label: &str, value: &str, colors: &ThemeColors) -> Div {
+fn input_box(label: &str, value: &str, accent_label: bool, colors: &ThemeColors) -> Div {
     div()
         .flex()
         .flex_col()
@@ -518,23 +536,33 @@ fn input_box(label: &str, value: &str, colors: &ThemeColors) -> Div {
         .child(
             div()
                 .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(colors.text_secondary))
+                .font_weight(if accent_label {
+                    gpui::FontWeight::BOLD
+                } else {
+                    gpui::FontWeight::MEDIUM
+                })
+                .text_color(rgb(if accent_label {
+                    colors.accent
+                } else {
+                    colors.text_secondary
+                }))
                 .child(label.to_string()),
         )
         .child(
             div()
+                .h(px(38.0))
                 .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(4.0))
+                .rounded(px(3.0))
                 .bg(rgb(colors.bg_input))
+                .flex()
+                .items_center()
                 .text_sm()
                 .text_color(rgb(colors.text_primary))
                 .child(value.to_string()),
         )
 }
 
-fn render_qr_matrix(size: usize, modules: &[bool], colors: &ThemeColors) -> Div {
+fn render_qr_matrix(size: usize, modules: &[bool]) -> Div {
     let cell_px = 5.0;
     let mut matrix = div()
         .flex()
@@ -553,11 +581,7 @@ fn render_qr_matrix(size: usize, modules: &[bool], colors: &ThemeColors) -> Div 
         matrix = matrix.child(row_el);
     }
 
-    div()
-        .p(px(2.0))
-        .rounded(px(6.0))
-        .bg(rgb(colors.bg_surface))
-        .child(matrix)
+    matrix
 }
 
 #[cfg(test)]

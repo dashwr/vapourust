@@ -1569,13 +1569,13 @@ impl LoginWindow {
         let (w, h) = match self.login.step {
             LoginStep::SignIn => {
                 if self.login.show_help {
-                    (720.0, 540.0)
+                    (680.0, 475.0)
                 } else {
-                    (720.0, 460.0)
+                    (680.0, 410.0)
                 }
             }
-            LoginStep::SteamGuard => (520.0, 380.0),
-            LoginStep::LibrarySetup => (560.0, 360.0),
+            LoginStep::SteamGuard => (480.0, 340.0),
+            LoginStep::LibrarySetup => (520.0, 320.0),
         };
         window.resize(size(px(w), px(h)));
     }
@@ -1765,7 +1765,7 @@ fn main() {
                 })
                 .detach();
             } else {
-                let bounds = Bounds::centered(None, size(px(720.0), px(460.0)), cx);
+                let bounds = Bounds::centered(None, size(px(680.0), px(410.0)), cx);
                 let opening = cx.open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),

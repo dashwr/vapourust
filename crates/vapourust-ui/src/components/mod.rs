@@ -481,6 +481,9 @@ pub fn render_window_titlebar(
                 .flex_1()
                 .h_full()
                 .window_control_area(gpui::WindowControlArea::Drag)
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.start_window_move();
+                })
                 .flex()
                 .flex_row()
                 .items_center()
