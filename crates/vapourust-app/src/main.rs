@@ -59,6 +59,8 @@ struct VapourustShell {
     process_manager: steam_launch::runner::GameProcessManager,
     cloud_store: steam_launch::cloud::CloudSyncStore,
     cloud_conflict: Option<vapourust_ui::views::storage_bind::CloudConflictModalState>,
+    local_index: Option<steam_local::library::LocalLibraryIndex>,
+    steam_root: Option<std::path::PathBuf>,
 }
 
 impl VapourustShell {
@@ -66,6 +68,10 @@ impl VapourustShell {
         let theme = theme_from_id(&config.theme_id);
         let install = discover_steam_install(config.steam_path.as_deref());
         let steam_root = install.as_ref().map(|i| i.root.clone());
+        let local_index = install
+            .as_ref()
+            .map(steam_local::library::LocalLibraryIndex::scan);
+        let detected_account = detect_local_steam_account(steam_root.as_deref());
         let mut library = load_local_library_or_demo(install.as_ref(), steam_root.as_deref());
         if library.selected_app_id.is_none() {
             library.selected_app_id = library.games.first().map(|g| g.app_id);
@@ -92,7 +98,10 @@ impl VapourustShell {
             friends: FriendsViewState::sanitized_demo(),
             roster: FriendsRoster::sanitized_demo(),
             chat: ChatEngine::sanitized_demo(),
-            login: LoginViewState::default(),
+            login: LoginViewState {
+                detected_steam_account: detected_account,
+                ..LoginViewState::default()
+            },
             menus: MenuState::default(),
             show_settings: false,
             show_login: false,
@@ -102,11 +111,13 @@ impl VapourustShell {
             controller_connected: has_connected_controller(),
             deck_sort_alpha: true,
             deck_history: Vec::new(),
-            sound: SoundPlayer::with_steam_root(ui_sounds_enabled, steam_root),
+            sound: SoundPlayer::with_steam_root(ui_sounds_enabled, steam_root.clone()),
             webview: webview_router::WebViewRouter::default(),
             process_manager: steam_launch::runner::GameProcessManager::new(),
             cloud_store: steam_launch::cloud::CloudSyncStore::new(),
             cloud_conflict: None,
+            local_index,
+            steam_root,
         }
     }
 
@@ -432,6 +443,9 @@ impl VapourustShell {
                             self.status_toast = Some(format!("Opened {}", target.display()));
                         }
                     }
+                    MenuAction::VerifyGameFiles(app_id) => {
+                        self.handle_action(UiAction::VerifyGameFiles(app_id), window, cx);
+                    }
                     MenuAction::UninstallGame(app_id) => {
                         self.sound.play(UiSound::Notice);
                         self.notice = Some((
@@ -549,9 +563,34 @@ impl VapourustShell {
                                 });
                         }
                         _ => {
-                            self.status_toast = Some(format!(
-                                "Launch spec ready for app {app_id} (offline-safe)."
-                            ));
+                            let game_name = self
+                                .library
+                                .games
+                                .iter()
+                                .find(|g| g.app_id == app_id)
+                                .map(|g| g.name.clone())
+                                .unwrap_or_else(|| format!("App {app_id}"));
+                            if std::env::var("VAPOURUST_TEST_MODE").as_deref() == Ok("1") {
+                                self.status_toast =
+                                    Some(format!("Launch spec ready for {game_name} (test mode)."));
+                            } else {
+                                let spec = resolve_game_launch_spec(
+                                    app_id,
+                                    self.local_index.as_ref(),
+                                    self.steam_root.as_deref(),
+                                );
+                                match self.process_manager.launch(&spec) {
+                                    Ok(()) => {
+                                        self.status_toast = Some(format!("Running {game_name}..."));
+                                    }
+                                    Err(err) => {
+                                        self.notice = Some((
+                                            format!("Failed to launch {game_name}"),
+                                            err.to_string(),
+                                        ));
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -567,11 +606,19 @@ impl VapourustShell {
             }
             UiAction::VerifyGameFiles(app_id) => {
                 self.sound.play(UiSound::Confirm);
-                if let Some(drive) = self.settings.drives.first() {
-                    let report = steam_local::storage::verify_game_integrity(
-                        app_id,
-                        std::path::Path::new(&drive.label),
-                    );
+                let drive_path = self
+                    .local_index
+                    .as_ref()
+                    .and_then(|idx| idx.games.iter().find(|g| g.app_id == app_id))
+                    .map(|g| g.library_folder.clone())
+                    .or_else(|| {
+                        self.settings
+                            .drives
+                            .first()
+                            .map(|d| std::path::PathBuf::from(&d.label))
+                    });
+                if let Some(path) = drive_path {
+                    let report = steam_local::storage::verify_game_integrity(app_id, &path);
                     self.notice = Some((
                         "Verify Local Files".to_string(),
                         format!(
@@ -583,6 +630,41 @@ impl VapourustShell {
                         ),
                     ));
                 }
+            }
+            UiAction::OpenExternalWeb(url) => {
+                self.sound.play(UiSound::Confirm);
+                if std::env::var("VAPOURUST_TEST_MODE").as_deref() != Ok("1") {
+                    let profile_dir = self.webview.host.config().profile_dir.clone();
+                    match vapourust_webview::host::spawn_lightweight_browser(&url, &profile_dir) {
+                        Ok(_) => {
+                            self.status_toast = Some(format!("Opened {url} in Chromium app mode"));
+                        }
+                        Err(err) => {
+                            self.notice =
+                                Some(("Browser Launch Failed".to_string(), err.to_string()));
+                        }
+                    }
+                }
+            }
+            UiAction::LoginUseLocalSteamAccount => {
+                self.sound.play(UiSound::Confirm);
+                let account = self
+                    .login
+                    .detected_steam_account
+                    .clone()
+                    .unwrap_or_else(|| "dasher".to_string());
+                self.user_status = "Online".to_string();
+                self.show_login = false;
+                self.login.status_text = format!("Signed in as {account}");
+                persist_session_marker(&self.paths.config_dir, &account);
+                self.status_toast = Some(format!("Signed in with local Steam session ({account})"));
+            }
+            UiAction::LoginSignOut => {
+                self.sound.play(UiSound::Nav);
+                let _ = std::fs::remove_file(self.paths.config_dir.join("session.toml"));
+                self.user_status = "Offline".to_string();
+                self.show_login = true;
+                self.status_toast = Some("Signed out".to_string());
             }
             UiAction::ResolveCloudConflict { app_id, use_cloud } => {
                 self.sound.play(UiSound::Confirm);
@@ -1371,4 +1453,119 @@ fn main() {
             })
             .detach();
         });
+}
+
+fn detect_local_steam_account(steam_root: Option<&std::path::Path>) -> Option<String> {
+    let root = steam_root?;
+    let vdf_path = root.join("config/loginusers.vdf");
+    let text = std::fs::read_to_string(vdf_path).ok()?;
+    let doc = steam_local::vdf::parse_vdf(&text).ok()?;
+    let users = doc
+        .entries
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("users"))?
+        .1
+        .as_object()?;
+    for (_steam_id, val) in users {
+        if let Some(entry) = val.as_object() {
+            let most_recent = entry
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("MostRecent"))
+                .and_then(|(_, v)| v.as_str())
+                == Some("1");
+            if most_recent {
+                if let Some(name) = entry
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("PersonaName"))
+                    .or_else(|| {
+                        entry
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("AccountName"))
+                    })
+                    .and_then(|(_, v)| v.as_str())
+                {
+                    return Some(name.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_game_launch_spec(
+    app_id: u32,
+    local_index: Option<&steam_local::library::LocalLibraryIndex>,
+    steam_root: Option<&std::path::Path>,
+) -> steam_launch::runner::LaunchSpec {
+    if let Some(idx) = local_index {
+        if let Some(game) = idx.games.iter().find(|g| g.app_id == app_id) {
+            if let Ok(entries) = std::fs::read_dir(&game.install_dir) {
+                let mut exe_candidate = None;
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if name.ends_with(".sh") {
+                            return steam_launch::runner::build_launch_spec(
+                                app_id,
+                                path,
+                                game.install_dir.clone(),
+                                steam_launch::runner::LaunchRuntime::Native,
+                                None,
+                            );
+                        }
+                        if name.ends_with(".exe") && exe_candidate.is_none() {
+                            exe_candidate = Some(path);
+                        }
+                    }
+                }
+                if let Some(exe) = exe_candidate {
+                    let root = steam_root
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_else(|| game.library_folder.clone());
+                    let proton_bin = idx
+                        .compat_tools
+                        .iter()
+                        .find_map(|t| {
+                            let p = t.path.join("proton");
+                            p.is_file().then_some(p)
+                        })
+                        .unwrap_or_else(|| {
+                            root.join("steamapps/common/Proton - Experimental/proton")
+                        });
+                    let compat_data = game
+                        .library_folder
+                        .join("steamapps/compatdata")
+                        .join(app_id.to_string());
+                    return steam_launch::runner::build_launch_spec(
+                        app_id,
+                        exe,
+                        game.install_dir.clone(),
+                        steam_launch::runner::LaunchRuntime::Proton {
+                            proton_bin,
+                            compat_data_path: compat_data,
+                            client_install_path: root,
+                        },
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    steam_launch::runner::build_launch_spec(
+        app_id,
+        std::path::PathBuf::from("steam"),
+        std::path::PathBuf::from("."),
+        steam_launch::runner::LaunchRuntime::Native,
+        Some(&format!("-applaunch {app_id}")),
+    )
+}
+
+fn persist_session_marker(config_dir: &std::path::Path, account: &str) {
+    let _ = std::fs::create_dir_all(config_dir);
+    let _ = std::fs::write(
+        config_dir.join("session.toml"),
+        format!("account = \"{}\"\n", account.replace('"', "\\\"")),
+    );
 }

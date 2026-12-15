@@ -300,6 +300,52 @@ fn evaluate_webview_availability(
     (has_wayland || has_x11) && (has_webkit || has_xdg_open)
 }
 
+/// Detects a Chromium-based browser on `PATH` for lightweight `--app=` Steam web windows.
+pub fn detect_chromium_binary() -> Option<&'static str> {
+    const CANDIDATES: &[&str] = &[
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "brave",
+        "vivaldi",
+        "microsoft-edge",
+    ];
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        for bin in CANDIDATES {
+            if dir.join(bin).is_file() {
+                return Some(bin);
+            }
+        }
+    }
+    None
+}
+
+/// Builds lightweight Chromium `--app=` arguments with an isolated `--user-data-dir`.
+pub fn chromium_app_args(url: &str, profile_dir: &Path) -> Vec<String> {
+    vec![
+        format!("--app={url}"),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+    ]
+}
+
+/// Spawns a lightweight Chromium `--app=` window (or `xdg-open` fallback) for Steam web pages.
+pub fn spawn_lightweight_browser(
+    url: &str,
+    profile_dir: &Path,
+) -> std::io::Result<std::process::Child> {
+    if let Some(bin) = detect_chromium_binary() {
+        let _ = std::fs::create_dir_all(profile_dir);
+        std::process::Command::new(bin)
+            .args(chromium_app_args(url, profile_dir))
+            .spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -21,6 +21,7 @@ pub struct LoginViewState {
     pub guard_prompt: Option<String>,
     pub qr_modules: Option<(usize, Vec<bool>)>,
     pub status_text: String,
+    pub detected_steam_account: Option<String>,
 }
 
 /// Renders the flat Steam login card with Credentials/QR tabs, QR matrix, and status feedback.
@@ -29,6 +30,7 @@ pub fn render_login_view(
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
+    let on_local_session = on_action.clone();
     let mut card = div()
         .flex()
         .flex_col()
@@ -250,6 +252,33 @@ pub fn render_login_view(
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
                 .child(SharedString::from(state.status_text.clone())),
+        );
+    }
+
+    if let Some(account) = &state.detected_steam_account {
+        card = card.child(
+            div()
+                .id("login-local-steam-session")
+                .w_full()
+                .py(px(9.0))
+                .px(px(12.0))
+                .rounded(px(6.0))
+                .bg(rgb(colors.bg_elevated))
+                .border_1()
+                .border_color(rgb(colors.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.text_primary))
+                .cursor_pointer()
+                .on_click(move |_, w, app| {
+                    on_local_session(UiAction::LoginUseLocalSteamAccount, w, app);
+                })
+                .child(SharedString::from(format!(
+                    "Continue with local Steam session ({account})"
+                ))),
         );
     }
 

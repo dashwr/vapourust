@@ -99,6 +99,7 @@ pub enum UiAction {
     StopGame(u32),
     VerifyGameFiles(u32),
     ResolveCloudConflict { app_id: u32, use_cloud: bool },
+    OpenExternalWeb(String),
 
     // Deck Mode
     SetDeckPage(DeckPage),
@@ -134,4 +135,6 @@ pub enum UiAction {
     SetLoginMode(LoginMode),
     TriggerDemoQr,
     SubmitDemoLogin,
+    LoginUseLocalSteamAccount,
+    LoginSignOut,
 }
