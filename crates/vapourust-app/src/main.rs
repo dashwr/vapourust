@@ -347,17 +347,31 @@ fn main() {
         std::process::exit(0);
     }
 
-    gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-        let init_paths = paths.clone();
-        let init_cfg = cfg.clone();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
-        )
-        .detach();
-    });
+    gpui_platform::application()
+        .with_quit_mode(gpui::QuitMode::LastWindowClosed)
+        .run(move |cx: &mut App| {
+            let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+            let init_paths = paths.clone();
+            let init_cfg = cfg.clone();
+            let opening = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some("vapourust".into()),
+                        ..Default::default()
+                    }),
+                    app_id: Some("vapourust".to_string()),
+                    ..Default::default()
+                },
+                move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
+            );
+            cx.activate(true);
+            cx.spawn(async move |cx| {
+                if let Err(err) = opening.await {
+                    tracing::error!(error = ?err, "failed to open vapourust window");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+        });
 }
