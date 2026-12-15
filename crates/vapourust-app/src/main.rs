@@ -1665,19 +1665,19 @@ impl LoginWindow {
         let (w, mut h) = match self.login.step {
             LoginStep::SignIn => {
                 if self.login.show_help {
-                    (680.0, 475.0)
+                    (680.0, 425.0)
                 } else {
-                    (680.0, 410.0)
+                    (680.0, 375.0)
                 }
             }
-            LoginStep::SteamGuard => (480.0, 340.0),
-            LoginStep::LibrarySetup => (520.0, 320.0),
+            LoginStep::SteamGuard => (480.0, 320.0),
+            LoginStep::LibrarySetup => (520.0, 290.0),
         };
         if self.login.error_text.is_some() {
-            h += 52.0;
+            h += 38.0;
         }
         if !self.login.status_text.is_empty() {
-            h += 40.0;
+            h += 32.0;
         }
         window.resize(size(px(w), px(h)));
     }
@@ -2135,7 +2135,7 @@ fn main() {
                 })
                 .detach();
             } else {
-                let bounds = Bounds::centered(None, size(px(680.0), px(410.0)), cx);
+                let bounds = Bounds::centered(None, size(px(680.0), px(375.0)), cx);
                 let opening = cx.open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
