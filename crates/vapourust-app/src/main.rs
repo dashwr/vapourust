@@ -56,6 +56,9 @@ struct VapourustShell {
     deck_history: Vec<DeckPage>,
     sound: SoundPlayer,
     webview: webview_router::WebViewRouter,
+    process_manager: steam_launch::runner::GameProcessManager,
+    cloud_store: steam_launch::cloud::CloudSyncStore,
+    cloud_conflict: Option<vapourust_ui::views::storage_bind::CloudConflictModalState>,
 }
 
 impl VapourustShell {
@@ -101,6 +104,9 @@ impl VapourustShell {
             deck_history: Vec::new(),
             sound: SoundPlayer::with_steam_root(ui_sounds_enabled, steam_root),
             webview: webview_router::WebViewRouter::default(),
+            process_manager: steam_launch::runner::GameProcessManager::new(),
+            cloud_store: steam_launch::cloud::CloudSyncStore::new(),
+            cloud_conflict: None,
         }
     }
 
@@ -388,11 +394,7 @@ impl VapourustShell {
                         self.status_toast = Some(format!("Status: {status}"));
                     }
                     MenuAction::LaunchGame(app_id) => {
-                        self.sound.play(UiSound::Notice);
-                        self.notice = Some((
-                            "Launch Game (Stage 06)".to_string(),
-                            format!("Launching app {app_id} via Proton/native runtime is scheduled for Stage 06 (`steam-launch`)."),
-                        ));
+                        self.handle_action(UiAction::LaunchGame(app_id), window, cx);
                     }
                     MenuAction::AddToFavorites(app_id) => {
                         self.sound.play(UiSound::Confirm);
@@ -409,11 +411,26 @@ impl VapourustShell {
                         }
                     }
                     MenuAction::BrowseLocalFiles(app_id) => {
-                        self.sound.play(UiSound::Notice);
-                        self.notice = Some((
-                            "Local Files (Stage 06)".to_string(),
-                            format!("Opening local install folder for app {app_id} will be wired in Stage 06 storage management."),
-                        ));
+                        self.sound.play(UiSound::Confirm);
+                        if let Some(drive) = self.settings.drives.first() {
+                            let game_name = self
+                                .library
+                                .games
+                                .iter()
+                                .find(|g| g.app_id == app_id)
+                                .map(|g| g.name.clone())
+                                .unwrap_or_else(|| app_id.to_string());
+                            let candidate = std::path::PathBuf::from(&drive.label)
+                                .join("steamapps/common")
+                                .join(&game_name);
+                            let target = if candidate.is_dir() {
+                                candidate
+                            } else {
+                                std::path::PathBuf::from(&drive.label)
+                            };
+                            let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
+                            self.status_toast = Some(format!("Opened {}", target.display()));
+                        }
                     }
                     MenuAction::UninstallGame(app_id) => {
                         self.sound.play(UiSound::Notice);
@@ -509,11 +526,75 @@ impl VapourustShell {
                 }
             }
             UiAction::LaunchGame(app_id) => {
-                self.sound.play(UiSound::Notice);
-                self.notice = Some((
-                    "Launch Game (Stage 06)".to_string(),
-                    format!("Launching app {app_id} via Proton/native runtime is scheduled for Stage 06 (`steam-launch`)."),
-                ));
+                self.sound.play(UiSound::Confirm);
+                if self.process_manager.is_running(app_id) {
+                    self.handle_action(UiAction::StopGame(app_id), window, cx);
+                } else {
+                    match self.cloud_store.check_sync(app_id) {
+                        steam_launch::cloud::CloudSyncOutcome::Conflict(conflict) => {
+                            let game_name = self
+                                .library
+                                .games
+                                .iter()
+                                .find(|g| g.app_id == app_id)
+                                .map(|g| g.name.clone())
+                                .unwrap_or_else(|| format!("App {app_id}"));
+                            self.cloud_conflict =
+                                Some(vapourust_ui::views::storage_bind::CloudConflictModalState {
+                                    app_id,
+                                    game_name,
+                                    local_timestamp: conflict.local_timestamp,
+                                    cloud_timestamp: conflict.cloud_timestamp,
+                                    diverging_files: conflict.diverging_files,
+                                });
+                        }
+                        _ => {
+                            self.status_toast = Some(format!(
+                                "Launch spec ready for app {app_id} (offline-safe)."
+                            ));
+                        }
+                    }
+                }
+            }
+            UiAction::StopGame(app_id) => {
+                self.sound.play(UiSound::Nav);
+                if let Ok(elapsed) = self.process_manager.stop(app_id) {
+                    self.status_toast = Some(format!(
+                        "Stopped app {app_id} ({:.1}s).",
+                        elapsed.as_secs_f32()
+                    ));
+                }
+            }
+            UiAction::VerifyGameFiles(app_id) => {
+                self.sound.play(UiSound::Confirm);
+                if let Some(drive) = self.settings.drives.first() {
+                    let report = steam_local::storage::verify_game_integrity(
+                        app_id,
+                        std::path::Path::new(&drive.label),
+                    );
+                    self.notice = Some((
+                        "Verify Local Files".to_string(),
+                        format!(
+                            "App {app_id}: manifest_ok={}, install_dir_ok={}, files={}, total_bytes={}.",
+                            report.manifest_ok,
+                            report.install_dir_ok,
+                            report.files_checked,
+                            report.total_bytes
+                        ),
+                    ));
+                }
+            }
+            UiAction::ResolveCloudConflict { app_id, use_cloud } => {
+                self.sound.play(UiSound::Confirm);
+                let res = if use_cloud {
+                    steam_launch::cloud::CloudResolution::UseCloud
+                } else {
+                    steam_launch::cloud::CloudResolution::UseLocal
+                };
+                self.cloud_store.resolve_conflict(app_id, res);
+                self.cloud_conflict = None;
+                self.status_toast =
+                    Some(format!("Resolved Steam Cloud conflict for app {app_id}."));
             }
             UiAction::SetDeckPage(page) => {
                 self.sound.play(UiSound::Nav);
@@ -826,6 +907,13 @@ impl Render for VapourustShell {
 
         if let Some((title, reason)) = &self.notice {
             deck_root = deck_root.child(render_notice_modal(title, reason, c, &on_action));
+        }
+        if let Some(conflict) = &self.cloud_conflict {
+            deck_root = deck_root.child(
+                vapourust_ui::views::storage_bind::render_cloud_conflict_modal(
+                    conflict, *c, &on_action,
+                ),
+            );
         }
 
         deck_root
