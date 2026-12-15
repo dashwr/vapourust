@@ -9,6 +9,7 @@ vapourust-ui.workspace = true
 vapourust-webview.workspace = true
 steam-local.workspace = true
 steam-net.workspace = true
+steam-social.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 serde.workspace = true

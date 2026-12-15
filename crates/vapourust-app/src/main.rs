@@ -11,6 +11,8 @@ use gpui::{
 use std::rc::Rc;
 use steam_local::discovery::discover_steam_install;
 use steam_local::library::LocalLibraryIndex;
+use steam_social::chat::{ChatAttachment, ChatEngine};
+use steam_social::friends::FriendsRoster;
 use tracing_subscriber::EnvFilter;
 use vapourust_ui::actions::{NavTab, OnAction, UiAction};
 use vapourust_ui::artwork::resolve_game_artwork;
@@ -36,6 +38,8 @@ struct VapourustShell {
     settings: SettingsState,
     deck_mode: DeckModeState,
     friends: FriendsViewState,
+    roster: FriendsRoster,
+    chat: ChatEngine,
     login: LoginViewState,
     menus: MenuState,
     show_settings: bool,
@@ -70,6 +74,8 @@ impl VapourustShell {
             settings,
             deck_mode: DeckModeState::default(),
             friends: FriendsViewState::sanitized_demo(),
+            roster: FriendsRoster::sanitized_demo(),
+            chat: ChatEngine::sanitized_demo(),
             login: LoginViewState::default(),
             menus: MenuState::default(),
             show_settings: false,
@@ -198,6 +204,23 @@ impl VapourustShell {
                         self.status_toast =
                             Some(format!("Uninstall requested: app {app_id} (Stage 06)"));
                     }
+                    MenuAction::AttachImage => {
+                        if let Some(friend) = self.roster.friends.get(self.friends.selected_idx) {
+                            self.chat.send_message(
+                                friend.steam_id,
+                                &self.roster.my_persona_name,
+                                "Shared an image",
+                                Some(ChatAttachment::Image {
+                                    path: std::path::PathBuf::from("screenshot.png"),
+                                    spoiler: false,
+                                }),
+                            );
+                            self.friends.messages.push((
+                                self.roster.my_persona_name.clone(),
+                                "Shared an image".to_string(),
+                            ));
+                        }
+                    }
                     other => {
                         self.status_toast = Some(format!("Action: {other:?}"));
                     }
@@ -318,7 +341,17 @@ impl VapourustShell {
                 self.friends.selected_idx = idx;
             }
             UiAction::SendQuickMessage(msg) => {
-                self.friends.messages.push(("dasher".to_string(), msg));
+                if let Some(friend) = self.roster.friends.get(self.friends.selected_idx) {
+                    self.chat.send_message(
+                        friend.steam_id,
+                        &self.roster.my_persona_name,
+                        &msg,
+                        None,
+                    );
+                }
+                self.friends
+                    .messages
+                    .push((self.roster.my_persona_name.clone(), msg));
             }
             UiAction::SetLoginMode(mode) => {
                 self.login.mode = mode;

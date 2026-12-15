@@ -4765,6 +4765,7 @@ name = "steam-social"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -5415,6 +5416,7 @@ dependencies = [
  "serde",
  "steam-local",
  "steam-net",
+ "steam-social",
  "tempfile",
  "toml 0.8.23",
  "tracing",
