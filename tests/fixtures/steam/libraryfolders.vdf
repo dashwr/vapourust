@@ -1,0 +1,30 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"/home/dasher/.local/share/Steam"
+		"label"		""
+		"contentid"		"1000000000000000001"
+		"totalsize"		"0"
+		"update_clean_bytes_tally"		"0"
+		"time_last_update_verified"		"0"
+		"apps"
+		{
+			"400"		"1234567890"
+			"228980"		"512000000"
+		}
+	}
+	"1"
+	{
+		"path"		"/mnt/games/SteamLibrary"
+		"label"		"Games"
+		"contentid"		"1000000000000000002"
+		"totalsize"		"1000204886016"
+		"update_clean_bytes_tally"		"0"
+		"time_last_update_verified"		"0"
+		"apps"
+		{
+			"620"		"8589934592"
+		}
+	}
+}
