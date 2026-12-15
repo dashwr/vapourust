@@ -3,7 +3,9 @@
 use crate::actions::{NavTab, OnAction, UiAction};
 use crate::controller::{controller_glyph_svg, ControllerGlyph};
 use crate::focus_nav::{FocusGrid, FOCUS_RING_WIDTH_PX};
-use crate::icons::{icon_svg, IconId};
+use crate::icons::{
+    icon_svg, vapourust_build_date, vapourust_build_version, vapourust_logo_image, IconId,
+};
 use crate::theme::ThemeColors;
 use crate::views::friends::{render_friends_view, FriendsViewState};
 use crate::views::game_detail::{render_game_detail, GameDetailState};
@@ -937,10 +939,7 @@ fn render_steam_menu_overlay(
         .child(
             div()
                 .pb(px(10.0))
-                .text_xs()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(colors.text_muted))
-                .child("STEAM MENU"),
+                .child(render_vapourust_brand_badge(colors)),
         );
 
     for (idx, (label, target_page)) in items.into_iter().enumerate() {
@@ -1187,13 +1186,13 @@ fn render_hints_bar(
             .flex_row()
             .items_center()
             .justify_between()
-            .h(px(36.0))
+            .h(px(42.0))
             .px(px(20.0))
             .bg(rgb(colors.bg_topbar))
             .child(
                 div()
                     .id("deck-hint-steam")
-                    .px(px(10.0))
+                    .px(px(8.0))
                     .py(px(4.0))
                     .rounded(px(8.0))
                     .cursor_pointer()
@@ -1201,10 +1200,7 @@ fn render_hints_bar(
                     .on_click(move |_ev, win, cx| {
                         on_steam(UiAction::ToggleSteamMenu, win, cx);
                     })
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(colors.text_secondary))
-                    .child("STEAM MENU"),
+                    .child(render_vapourust_brand_badge(colors)),
             )
             .child(
                 div()
@@ -1274,18 +1270,13 @@ fn render_hints_bar(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .cursor_pointer()
                 .on_click(move |_ev, win, cx| {
                     on_steam(UiAction::ToggleSteamMenu, win, cx);
                 })
                 .child(controller_glyph_svg(ControllerGlyph::Steam, colors.text_primary))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(colors.text_secondary))
-                        .child("MENU"),
-                ),
+                .child(render_vapourust_brand_badge(colors)),
         )
         .child(
             div()
@@ -1361,6 +1352,41 @@ fn hint_item(glyph: ControllerGlyph, label: &'static str, colors: &ThemeColors) 
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
                 .child(label),
+        )
+}
+
+fn render_vapourust_brand_badge(colors: &ThemeColors) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            img(vapourust_logo_image())
+                .h(px(22.0))
+                .w(px(66.0))
+                .object_fit(ObjectFit::Contain),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(12.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.text_primary))
+                        .child(vapourust_build_version()),
+                )
+                .child(
+                    div()
+                        .text_size(px(9.5))
+                        .line_height(px(10.0))
+                        .text_color(rgb(colors.text_muted))
+                        .child(vapourust_build_date()),
+                ),
         )
 }
 

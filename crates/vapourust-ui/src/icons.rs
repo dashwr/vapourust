@@ -291,6 +291,28 @@ impl SteamAssetResolver {
     }
 }
 
+/// Embedded Vapourust brand logo PNG loaded once and shared across renders.
+pub fn vapourust_logo_image() -> std::sync::Arc<gpui::Image> {
+    static LOGO: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            include_bytes!("../assets/vapourust-logo.png").to_vec(),
+        ))
+    })
+    .clone()
+}
+
+/// Short build version string for the bottom bar and navigation menu.
+pub fn vapourust_build_version() -> String {
+    format!("v{} nightly", env!("CARGO_PKG_VERSION"))
+}
+
+/// Build date formatted as dd/mm/yy injected at compile time.
+pub const fn vapourust_build_date() -> &'static str {
+    env!("VAPOURUST_BUILD_DATE")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
