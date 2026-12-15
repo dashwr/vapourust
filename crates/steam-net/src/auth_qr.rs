@@ -148,9 +148,11 @@ pub struct LiveQrChallenge {
 /// Live Steam `PollAuthSessionStatus/v1` response payload.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LiveQrPoll {
+    pub new_client_id: Option<u64>,
     pub new_challenge_url: Option<String>,
     pub refresh_token: Option<String>,
     pub account_name: Option<String>,
+    pub had_remote_interaction: bool,
 }
 
 fn push_varint(buf: &mut Vec<u8>, mut v: u64) {
@@ -232,7 +234,8 @@ fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
 pub fn encode_begin_qr_request_b64(device_name: &str) -> String {
     let mut msg = Vec::new();
     push_bytes_field(&mut msg, 1, device_name.as_bytes());
-    push_varint_field(&mut msg, 2, 1); // EAuthTokenPlatformType::k_EAuthTokenPlatformType_SteamClient
+    push_varint_field(&mut msg, 2, 2); // EAuthTokenPlatformType::k_EAuthTokenPlatformType_WebBrowser
+    push_bytes_field(&mut msg, 4, b"Community");
     b64_encode(&msg)
 }
 
@@ -285,6 +288,11 @@ pub fn parse_poll_qr_response(json_str: &str) -> Result<LiveQrPoll, String> {
         .get("response")
         .ok_or_else(|| "missing response object".to_owned())?;
     Ok(LiveQrPoll {
+        new_client_id: resp
+            .get("new_client_id")
+            .and_then(|c| c.as_str())
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| resp.get("new_client_id").and_then(|c| c.as_u64())),
         new_challenge_url: resp
             .get("new_challenge_url")
             .and_then(|s| s.as_str())
@@ -300,6 +308,10 @@ pub fn parse_poll_qr_response(json_str: &str) -> Result<LiveQrPoll, String> {
             .and_then(|s| s.as_str())
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned),
+        had_remote_interaction: resp
+            .get("had_remote_interaction")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
     })
 }
 

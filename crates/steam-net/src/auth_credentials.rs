@@ -413,9 +413,9 @@ pub fn begin_credentials_auth_live(
     push_bytes_field(&mut msg, 3, encrypted_pw.as_bytes());
     push_varint_field(&mut msg, 4, rsa_key.timestamp);
     push_varint_field(&mut msg, 5, u64::from(remember_me));
-    push_varint_field(&mut msg, 6, 1); // k_EAuthTokenPlatformType_SteamClient
+    push_varint_field(&mut msg, 6, 2); // k_EAuthTokenPlatformType_WebBrowser
     push_varint_field(&mut msg, 7, if remember_me { 1 } else { 2 });
-    push_bytes_field(&mut msg, 8, b"Client");
+    push_bytes_field(&mut msg, 8, b"Community");
 
     let b64 = b64_encode(&msg);
     let output = std::process::Command::new("curl")
@@ -447,7 +447,13 @@ pub fn begin_credentials_auth_live(
         .and_then(|c| c.as_str())
         .and_then(|s| s.parse::<u64>().ok())
         .or_else(|| resp.get("client_id").and_then(|c| c.as_u64()))
-        .ok_or_else(|| "Invalid account name or password.".to_owned())?;
+        .ok_or_else(|| {
+            resp.get("extended_error_message")
+                .and_then(|s| s.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Invalid account name or password.")
+                .to_owned()
+        })?;
     let request_id = resp
         .get("request_id")
         .and_then(|r| r.as_str())

@@ -119,7 +119,7 @@ pub fn render_login_view(
                 .flex_1()
                 .w_full()
                 .px(px(32.0))
-                .py(px(24.0))
+                .py(px(18.0))
                 .flex()
                 .flex_col()
                 .child(body)
