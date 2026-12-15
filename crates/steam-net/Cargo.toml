@@ -12,6 +12,8 @@ tokio.workspace = true
 tracing.workspace = true
 rusqlite.workspace = true
 qrcode.workspace = true
+rsa = "0.9"
+rand = "0.8"
 
 [dev-dependencies]
 tempfile.workspace = true
