@@ -1,9 +1,12 @@
-//! Steam authentication view supporting credentials, Steam Guard, and QR login.
+//! Steam authentication view supporting credentials, Steam Guard, QR login, and library setup.
 
 use crate::actions::{OnAction, UiAction};
 use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
-use gpui::{div, prelude::*, px, rgb, Div, SharedString};
+use gpui::{
+    div, ease_out_quint, prelude::*, px, rgb, Animation, AnimationExt as _, Div, SharedString,
+};
+use std::time::Duration;
 
 /// Active authentication method in the login view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -13,9 +16,19 @@ pub enum LoginMode {
     QrCode,
 }
 
-/// UI state for the Steam login card.
+/// Active step in the single-window login flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LoginStep {
+    #[default]
+    SignIn,
+    SteamGuard,
+    LibrarySetup,
+}
+
+/// UI state for the Steam login window.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LoginViewState {
+    pub step: LoginStep,
     pub mode: LoginMode,
     pub username: String,
     pub guard_prompt: Option<String>,
@@ -23,349 +36,478 @@ pub struct LoginViewState {
     pub status_text: String,
     pub detected_steam_account: Option<String>,
     pub detected_steam_library: Option<String>,
+    pub show_help: bool,
+    pub remember_me: bool,
+    pub anim_seq: u64,
 }
 
-/// Renders the flat Steam login card with Credentials/QR tabs, QR matrix, and status feedback.
+/// Renders the flat Steam login surface that expands/contracts across steps.
 pub fn render_login_view(
     state: &LoginViewState,
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
-    let on_local_session = on_action.clone();
-    let on_web_login = on_action.clone();
-    let mut card = div()
+    let step_key: u64 = match state.step {
+        LoginStep::SignIn => 1,
+        LoginStep::SteamGuard => 2,
+        LoginStep::LibrarySetup => 3,
+    };
+
+    let body = match state.step {
+        LoginStep::SignIn => render_sign_in_step(state, colors, on_action),
+        LoginStep::SteamGuard => render_steam_guard_step(state, colors, on_action),
+        LoginStep::LibrarySetup => render_library_setup_step(state, colors, on_action),
+    };
+
+    div()
         .flex()
         .flex_col()
-        .w(px(420.0))
-        .p(px(24.0))
-        .gap(px(16.0))
-        .rounded(px(8.0))
-        .bg(rgb(colors.bg_surface))
-        .border_1()
-        .border_color(rgb(colors.bg_elevated))
-        .text_color(rgb(colors.text_primary));
+        .size_full()
+        .p(px(28.0))
+        .gap(px(18.0))
+        .bg(rgb(colors.bg_window))
+        .text_color(rgb(colors.text_primary))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(icon_svg(IconId::SteamAvatarDefault, 22.0, colors.accent))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child("Sign in to Steam"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(colors.text_muted))
+                        .child("vapourust"),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(body)
+                .with_animation(
+                    ("login-step-transition", step_key),
+                    Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 8.0)),
+                ),
+        )
+}
 
-    // Header
-    let on_close = on_action.clone();
-    let close_btn = div()
-        .id("login-close-btn")
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(4.0))
-        .bg(rgb(colors.bg_surface_alt))
-        .border_1()
-        .border_color(rgb(colors.bg_elevated))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
-        .on_click(move |_ev, win, cx| {
-            on_close(UiAction::CloseLogin, win, cx);
-        })
+fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: &OnAction) -> Div {
+    let username_display = if state.username.is_empty() {
+        "Enter Steam account name".to_string()
+    } else {
+        state.username.clone()
+    };
+
+    let on_remember = on_action.clone();
+    let remember_row = div()
+        .id("login-remember-me")
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .child(icon_svg(IconId::X, 12.0, colors.text_secondary))
+        .gap(px(8.0))
+        .cursor_pointer()
+        .on_click(move |_ev, win, cx| {
+            on_remember(UiAction::LoginToggleRememberMe, win, cx);
+        })
+        .child(
+            div()
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded(px(3.0))
+                .bg(rgb(if state.remember_me {
+                    colors.accent
+                } else {
+                    colors.bg_input
+                }))
+                .border_1()
+                .border_color(rgb(if state.remember_me {
+                    colors.accent
+                } else {
+                    colors.bg_elevated
+                }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(state.remember_me, |el| {
+                    el.child(icon_svg(IconId::Check, 11.0, colors.bg_window))
+                }),
+        )
         .child(
             div()
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
-                .child("Close"),
+                .child("Remember me"),
         );
 
-    card = card.child(
+    let on_submit = on_action.clone();
+    let sign_in_btn = div()
+        .id("login-submit-btn")
+        .w_full()
+        .py(px(10.0))
+        .rounded(px(4.0))
+        .bg(rgb(colors.accent))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(colors.bg_window))
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .on_click(move |_ev, win, cx| {
+            on_submit(UiAction::SubmitDemoLogin, win, cx);
+        })
+        .child("Sign in");
+
+    let left_col = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(input_box(
+            "SIGN IN WITH ACCOUNT NAME",
+            &username_display,
+            colors,
+        ))
+        .child(input_box("PASSWORD", "••••••••", colors))
+        .child(remember_row)
+        .child(sign_in_btn);
+
+    let qr_box = match &state.qr_modules {
+        Some((size, modules)) if *size > 0 && modules.len() == size * size => {
+            render_qr_matrix(*size, modules, colors)
+        }
+        _ => div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(164.0))
+            .h(px(164.0))
+            .rounded(px(6.0))
+            .bg(rgb(colors.bg_surface))
+            .text_xs()
+            .text_color(rgb(colors.text_muted))
+            .child("Generating QR..."),
+    };
+
+    let on_qr = on_action.clone();
+    let refresh_qr_btn = div()
+        .id("login-generate-qr-btn")
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(4.0))
+        .bg(rgb(colors.bg_surface))
+        .text_xs()
+        .text_color(rgb(colors.text_secondary))
+        .cursor_pointer()
+        .hover(|s| {
+            s.bg(rgb(colors.bg_elevated))
+                .text_color(rgb(colors.text_primary))
+        })
+        .on_click(move |_ev, win, cx| {
+            on_qr(UiAction::TriggerDemoQr, win, cx);
+        })
+        .child("Refresh QR");
+
+    let right_col = div()
+        .w(px(210.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .w_full()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.accent))
+                .child("OR SIGN IN WITH QR"),
+        )
+        .child(qr_box)
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .child("Use the Steam Mobile App to sign in via QR code"),
+        )
+        .child(refresh_qr_btn);
+
+    let mut container = div().flex().flex_col().gap(px(16.0)).child(
         div()
             .flex()
             .flex_row()
-            .justify_between()
+            .gap(px(28.0))
             .items_start()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child("Sign in to Steam"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(colors.text_secondary))
-                            .child("vapourust native client"),
-                    ),
-            )
-            .child(close_btn),
+            .child(left_col)
+            .child(right_col),
     );
 
-    // Mode tabs
-    let creds_active = state.mode == LoginMode::Credentials;
-    let qr_active = state.mode == LoginMode::QrCode;
-    let tabs = div()
-        .flex()
-        .gap(px(8.0))
-        .child(mode_tab(
-            "login-tab-credentials",
-            "Credentials",
-            LoginMode::Credentials,
-            creds_active,
-            colors,
-            on_action,
-        ))
-        .child(mode_tab(
-            "login-tab-qr",
-            "QR Code",
-            LoginMode::QrCode,
-            qr_active,
-            colors,
-            on_action,
-        ));
-    card = card.child(tabs);
-
-    // Mode body
-    match state.mode {
-        LoginMode::Credentials => {
-            let username_display = if state.username.is_empty() {
-                "Enter Steam account name".to_string()
-            } else {
-                state.username.clone()
-            };
-
-            let mut form = div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(input_box("Account Name", &username_display, colors))
-                .child(input_box("Password", "********", colors));
-
-            if let Some(prompt) = &state.guard_prompt {
-                form = form.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .p(px(10.0))
-                        .rounded(px(6.0))
-                        .bg(rgb(colors.bg_surface_alt))
-                        .border_1()
-                        .border_color(rgb(colors.accent))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(colors.accent))
-                                .child("Steam Guard"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(colors.text_secondary))
-                                .child(SharedString::from(prompt.clone())),
-                        ),
-                );
-            }
-
-            let on_submit = on_action.clone();
-            form = form.child(
-                div()
-                    .id("login-submit-btn")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .py(px(10.0))
-                    .rounded(px(6.0))
-                    .bg(rgb(colors.accent))
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(colors.bg_window))
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.9))
-                    .on_click(move |_ev, win, cx| {
-                        on_submit(UiAction::SubmitDemoLogin, win, cx);
-                    })
-                    .child("Sign In"),
-            );
-
-            card = card.child(form);
-        }
-        LoginMode::QrCode => {
-            let qr_box = match &state.qr_modules {
-                Some((size, modules)) if *size > 0 && modules.len() == size * size => {
-                    render_qr_matrix(*size, modules, colors)
-                }
-                _ => div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(200.0))
-                    .h(px(200.0))
-                    .rounded(px(6.0))
-                    .bg(rgb(colors.bg_input))
-                    .text_xs()
-                    .text_color(rgb(colors.text_muted))
-                    .child("Generating QR code..."),
-            };
-
-            let on_qr = on_action.clone();
-            let generate_btn = div()
-                .id("login-generate-qr-btn")
-                .px(px(16.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .bg(rgb(colors.bg_elevated))
-                .border_1()
-                .border_color(rgb(colors.bg_surface_alt))
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(colors.text_primary))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(colors.bg_surface_alt)))
-                .on_click(move |_ev, win, cx| {
-                    on_qr(UiAction::TriggerDemoQr, win, cx);
-                })
-                .child("Generate QR");
-
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(qr_box)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(colors.text_secondary))
-                            .child("Scan with the Steam Mobile App to sign in."),
-                    )
-                    .child(generate_btn),
-            );
-        }
-    }
-
-    // Status feedback
     if !state.status_text.is_empty() {
-        card = card.child(
+        container = container.child(
             div()
-                .p(px(10.0))
+                .px(px(10.0))
+                .py(px(6.0))
                 .rounded(px(4.0))
-                .bg(rgb(colors.bg_input))
+                .bg(rgb(colors.bg_surface))
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
                 .child(SharedString::from(state.status_text.clone())),
         );
     }
 
-    if let Some(lib_info) = &state.detected_steam_library {
-        card = card.child(
-            div()
-                .p(px(8.0))
-                .rounded(px(4.0))
-                .bg(rgb(colors.bg_input))
-                .text_xs()
-                .text_color(rgb(colors.text_secondary))
-                .child(SharedString::from(lib_info.clone())),
-        );
-    }
+    let on_toggle_help = on_action.clone();
+    let help_toggle = div()
+        .id("login-toggle-help-btn")
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .cursor_pointer()
+        .text_xs()
+        .text_color(rgb(colors.text_secondary))
+        .hover(|s| s.text_color(rgb(colors.text_primary)))
+        .on_click(move |_ev, win, cx| {
+            on_toggle_help(UiAction::LoginToggleHelp, win, cx);
+        })
+        .child(icon_svg(
+            if state.show_help {
+                IconId::ChevronDown
+            } else {
+                IconId::ChevronRight
+            },
+            13.0,
+            colors.text_secondary,
+        ))
+        .child("More sign-in options");
 
-    if let Some(account) = &state.detected_steam_account {
-        card = card.child(
+    container = container.child(help_toggle);
+
+    if state.show_help {
+        let on_local_session = on_action.clone();
+        let on_web_login = on_action.clone();
+        let mut options = div().flex().flex_row().gap(px(10.0)).w_full();
+
+        if let Some(account) = &state.detected_steam_account {
+            options = options.child(
+                div()
+                    .id("login-local-steam-session")
+                    .flex_1()
+                    .py(px(8.0))
+                    .px(px(12.0))
+                    .rounded(px(4.0))
+                    .bg(rgb(colors.bg_surface))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(colors.text_primary))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                    .on_click(move |_, w, app| {
+                        on_local_session(UiAction::LoginUseLocalSteamAccount, w, app);
+                    })
+                    .child(SharedString::from(format!(
+                        "Continue with local Steam session ({account})"
+                    ))),
+            );
+        }
+
+        options = options.child(
             div()
-                .id("login-local-steam-session")
-                .w_full()
-                .py(px(9.0))
+                .id("login-steam-community-web")
+                .flex_1()
+                .py(px(8.0))
                 .px(px(12.0))
-                .rounded(px(6.0))
-                .bg(rgb(colors.bg_elevated))
-                .border_1()
-                .border_color(rgb(colors.accent))
+                .rounded(px(4.0))
+                .bg(rgb(colors.bg_surface))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(colors.text_primary))
                 .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.bg_elevated)))
                 .on_click(move |_, w, app| {
-                    on_local_session(UiAction::LoginUseLocalSteamAccount, w, app);
+                    on_web_login(
+                        UiAction::OpenExternalWeb(
+                            "https://steamcommunity.com/login/home/".to_string(),
+                        ),
+                        w,
+                        app,
+                    );
                 })
-                .child(SharedString::from(format!(
-                    "Continue with local Steam session ({account})"
-                ))),
+                .child("Sign in via Steam Community (Chromium)"),
         );
+
+        container = container.child(options.with_animation(
+            ("login-help-expand", state.anim_seq),
+            Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
+        ));
     }
 
-    card = card.child(
-        div()
-            .id("login-steam-community-web")
-            .w_full()
-            .py(px(9.0))
-            .px(px(12.0))
-            .rounded(px(6.0))
-            .bg(rgb(colors.bg_elevated))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_xs()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(colors.text_primary))
-            .cursor_pointer()
-            .on_click(move |_, w, app| {
-                on_web_login(
-                    UiAction::OpenExternalWeb("https://steamcommunity.com/login/home/".to_string()),
-                    w,
-                    app,
-                );
-            })
-            .child("Sign In via Steam Community (Chromium)"),
-    );
+    container
+}
+
+fn render_steam_guard_step(
+    state: &LoginViewState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
+    let prompt = state
+        .guard_prompt
+        .as_deref()
+        .unwrap_or("Approve this sign-in in the Steam Mobile App or enter your Steam Guard code.");
+    let on_back = on_action.clone();
+    let on_verify = on_action.clone();
 
     div()
         .flex()
-        .items_center()
-        .justify_center()
-        .size_full()
-        .bg(rgb(colors.bg_window))
-        .child(card)
+        .flex_col()
+        .gap(px(16.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(14.0))
+                .rounded(px(6.0))
+                .bg(rgb(colors.bg_surface))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.accent))
+                        .child("Steam Guard"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(colors.text_secondary))
+                        .child(SharedString::from(prompt.to_string())),
+                ),
+        )
+        .child(input_box("STEAM GUARD CODE", "• • • • •", colors))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .id("login-guard-back-btn")
+                        .px(px(16.0))
+                        .py(px(10.0))
+                        .rounded(px(4.0))
+                        .bg(rgb(colors.bg_surface))
+                        .text_sm()
+                        .text_color(rgb(colors.text_secondary))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                        .on_click(move |_, win, cx| {
+                            on_back(UiAction::LoginBackToSignIn, win, cx);
+                        })
+                        .child("Back"),
+                )
+                .child(
+                    div()
+                        .id("login-guard-verify-btn")
+                        .flex_1()
+                        .py(px(10.0))
+                        .rounded(px(4.0))
+                        .bg(rgb(colors.accent))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.bg_window))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .on_click(move |_, win, cx| {
+                            on_verify(UiAction::SubmitDemoLogin, win, cx);
+                        })
+                        .child("Verify"),
+                ),
+        )
 }
 
-fn mode_tab(
-    id: &'static str,
-    label: &str,
-    mode: LoginMode,
-    active: bool,
+fn render_library_setup_step(
+    state: &LoginViewState,
     colors: &ThemeColors,
     on_action: &OnAction,
-) -> gpui::Stateful<Div> {
-    let on_click = on_action.clone();
-    let mut el = div()
-        .id(id)
-        .flex_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .py(px(8.0))
-        .rounded(px(4.0))
-        .text_sm()
-        .cursor_pointer()
-        .on_click(move |_ev, win, cx| {
-            on_click(UiAction::SetLoginMode(mode), win, cx);
-        })
-        .child(SharedString::from(label.to_string()));
+) -> Div {
+    let lib_text = state.detected_steam_library.as_deref().unwrap_or(
+        "No local Steam library found — you can configure drives in Settings -> Storage.",
+    );
+    let on_launch = on_action.clone();
 
-    if active {
-        el = el
-            .bg(rgb(colors.accent))
-            .text_color(rgb(colors.bg_window))
-            .font_weight(gpui::FontWeight::SEMIBOLD);
-    } else {
-        el = el
-            .bg(rgb(colors.bg_surface_alt))
-            .text_color(rgb(colors.text_secondary))
-            .hover(|s| s.bg(rgb(colors.bg_elevated)));
-    }
-    el
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(14.0))
+                .rounded(px(6.0))
+                .bg(rgb(colors.bg_surface))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.text_primary))
+                        .child("Steam Library"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(colors.text_secondary))
+                        .child(SharedString::from(lib_text.to_string())),
+                ),
+        )
+        .child(
+            div()
+                .id("login-confirm-library-btn")
+                .w_full()
+                .py(px(10.0))
+                .rounded(px(4.0))
+                .bg(rgb(colors.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.bg_window))
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.9))
+                .on_click(move |_, win, cx| {
+                    on_launch(UiAction::LoginConfirmLibrary, win, cx);
+                })
+                .child("Launch vapourust"),
+        )
 }
 
 fn input_box(label: &str, value: &str, colors: &ThemeColors) -> Div {
@@ -376,6 +518,7 @@ fn input_box(label: &str, value: &str, colors: &ThemeColors) -> Div {
         .child(
             div()
                 .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(colors.text_secondary))
                 .child(label.to_string()),
         )
@@ -385,8 +528,6 @@ fn input_box(label: &str, value: &str, colors: &ThemeColors) -> Div {
                 .py(px(8.0))
                 .rounded(px(4.0))
                 .bg(rgb(colors.bg_input))
-                .border_1()
-                .border_color(rgb(colors.bg_elevated))
                 .text_sm()
                 .text_color(rgb(colors.text_primary))
                 .child(value.to_string()),
@@ -394,11 +535,11 @@ fn input_box(label: &str, value: &str, colors: &ThemeColors) -> Div {
 }
 
 fn render_qr_matrix(size: usize, modules: &[bool], colors: &ThemeColors) -> Div {
-    let cell_px = 6.0;
+    let cell_px = 5.0;
     let mut matrix = div()
         .flex()
         .flex_col()
-        .p(px(12.0))
+        .p(px(10.0))
         .rounded(px(6.0))
         .bg(rgb(0xffffff));
 
@@ -414,8 +555,39 @@ fn render_qr_matrix(size: usize, modules: &[bool], colors: &ThemeColors) -> Div 
 
     div()
         .p(px(2.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(rgb(colors.bg_elevated))
+        .rounded(px(6.0))
+        .bg(rgb(colors.bg_surface))
         .child(matrix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::noop_action;
+    use crate::theme::Theme;
+
+    #[test]
+    fn login_steps_render_without_panicking() {
+        let colors = Theme::cosmic_dark().colors;
+        let on_action = noop_action();
+
+        for step in [
+            LoginStep::SignIn,
+            LoginStep::SteamGuard,
+            LoginStep::LibrarySetup,
+        ] {
+            let state = LoginViewState {
+                step,
+                username: "dasher".to_string(),
+                show_help: true,
+                remember_me: true,
+                detected_steam_account: Some("dasher".to_string()),
+                detected_steam_library: Some(
+                    "Steam library detected: /home/dasher/.local/share/Steam (4 games)".to_string(),
+                ),
+                ..LoginViewState::default()
+            };
+            let _ = render_login_view(&state, &colors, &on_action);
+        }
+    }
 }

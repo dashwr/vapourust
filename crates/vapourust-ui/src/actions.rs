@@ -136,5 +136,9 @@ pub enum UiAction {
     TriggerDemoQr,
     SubmitDemoLogin,
     LoginUseLocalSteamAccount,
+    LoginToggleRememberMe,
+    LoginToggleHelp,
+    LoginBackToSignIn,
+    LoginConfirmLibrary,
     LoginSignOut,
 }
