@@ -29,7 +29,9 @@ use vapourust_ui::views::game_detail::{render_game_detail, GameDetailState};
 use vapourust_ui::views::library::{
     render_library_home, render_library_sidebar, GameItem, LibraryState,
 };
-use vapourust_ui::views::login::{render_login_view, LoginMode, LoginStep, LoginViewState};
+use vapourust_ui::views::login::{
+    render_login_view, LoginField, LoginMode, LoginStep, LoginViewState,
+};
 use vapourust_ui::views::settings::{render_settings, SettingsSection, SettingsState};
 
 struct VapourustShell {
@@ -701,7 +703,8 @@ impl VapourustShell {
             UiAction::LoginToggleRememberMe
             | UiAction::LoginToggleHelp
             | UiAction::LoginBackToSignIn
-            | UiAction::LoginConfirmLibrary => {}
+            | UiAction::LoginConfirmLibrary
+            | UiAction::LoginFocusField(_) => {}
             UiAction::LoginSignOut => {
                 self.sound.play(UiSound::Nav);
                 let _ = std::fs::remove_file(self.paths.config_dir.join("session.toml"));
@@ -1515,10 +1518,11 @@ struct LoginWindow {
     login: LoginViewState,
     sound: SoundPlayer,
     qr_session_seq: u64,
+    focus_handle: gpui::FocusHandle,
 }
 
 impl LoginWindow {
-    fn new(paths: AppPaths, config: AppConfig) -> Self {
+    fn new(paths: AppPaths, config: AppConfig, focus_handle: gpui::FocusHandle) -> Self {
         let colors = theme_from_id(&config.theme_id).colors;
         let install = discover_steam_install(config.steam_path.as_deref());
         let steam_root = install.as_ref().map(|i| i.root.clone());
@@ -1560,6 +1564,7 @@ impl LoginWindow {
             },
             sound: SoundPlayer::with_steam_root(true, steam_root),
             qr_session_seq: 0,
+            focus_handle,
         }
     }
 
@@ -1693,25 +1698,43 @@ impl LoginWindow {
                 self.sound.play(UiSound::Confirm);
                 self.start_live_qr(cx);
             }
+            UiAction::LoginFocusField(field) => {
+                self.login.active_field = field;
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
             UiAction::SubmitDemoLogin => {
                 self.sound.play(UiSound::Confirm);
                 match self.login.step {
                     LoginStep::SignIn => {
-                        self.login.step = LoginStep::SteamGuard;
-                        self.resize_for_state(window);
+                        if self.login.username.trim().is_empty() || self.login.password.is_empty() {
+                            self.login.error_text = Some(
+                                "Enter both your Steam account name and password.".to_string(),
+                            );
+                        } else {
+                            self.login.error_text = Some(
+                                "Direct password sign-in is not yet wired to Steam CM RSA — scan the QR code or use local Steam session.".to_string(),
+                            );
+                        }
                     }
                     LoginStep::SteamGuard => {
-                        let account = if self.login.username.trim().is_empty() {
-                            self.login
-                                .detected_steam_account
-                                .clone()
-                                .unwrap_or_else(|| "dasher".to_string())
+                        if self.login.guard_code.trim().len() != 5 {
+                            self.login.error_text =
+                                Some("Enter the 5-character Steam Guard code.".to_string());
                         } else {
-                            self.login.username.clone()
-                        };
-                        persist_session_marker(&self.paths.config_dir, &account);
-                        self.login.step = LoginStep::LibrarySetup;
-                        self.resize_for_state(window);
+                            let account = if self.login.username.trim().is_empty() {
+                                self.login
+                                    .detected_steam_account
+                                    .clone()
+                                    .unwrap_or_else(|| "dasher".to_string())
+                            } else {
+                                self.login.username.clone()
+                            };
+                            persist_session_marker(&self.paths.config_dir, &account);
+                            self.login.error_text = None;
+                            self.login.step = LoginStep::LibrarySetup;
+                            self.resize_for_state(window);
+                        }
                     }
                     LoginStep::LibrarySetup => {}
                 }
@@ -1761,6 +1784,65 @@ impl LoginWindow {
             _ => {}
         }
     }
+    fn handle_key_down(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = ev.keystroke.key.as_str();
+        if key == "backspace" {
+            match self.login.active_field {
+                LoginField::Username => {
+                    self.login.username.pop();
+                }
+                LoginField::Password => {
+                    self.login.password.pop();
+                }
+                LoginField::GuardCode => {
+                    self.login.guard_code.pop();
+                }
+            }
+            self.login.error_text = None;
+            cx.notify();
+            return;
+        }
+        if key == "tab" && self.login.step == LoginStep::SignIn {
+            self.login.active_field = match self.login.active_field {
+                LoginField::Username => LoginField::Password,
+                _ => LoginField::Username,
+            };
+            cx.notify();
+            return;
+        }
+        if key == "enter" {
+            self.handle_action(UiAction::SubmitDemoLogin, window, cx);
+            return;
+        }
+        if !ev.keystroke.modifiers.control
+            && !ev.keystroke.modifiers.alt
+            && !ev.keystroke.modifiers.platform
+        {
+            if let Some(ch) = &ev.keystroke.key_char {
+                let clean: String = ch.chars().filter(|c| !c.is_control()).collect();
+                if !clean.is_empty() {
+                    match self.login.active_field {
+                        LoginField::Username => self.login.username.push_str(&clean),
+                        LoginField::Password => self.login.password.push_str(&clean),
+                        LoginField::GuardCode => {
+                            for c in clean.chars() {
+                                if self.login.guard_code.chars().count() < 5 {
+                                    self.login.guard_code.push(c.to_ascii_uppercase());
+                                }
+                            }
+                        }
+                    }
+                    self.login.error_text = None;
+                    cx.notify();
+                }
+            }
+        }
+    }
 }
 
 impl Render for LoginWindow {
@@ -1773,6 +1855,10 @@ impl Render for LoginWindow {
         });
 
         div()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                this.handle_key_down(ev, window, cx);
+            }))
             .size_full()
             .font_family("Noto Sans")
             .flex()
@@ -1864,7 +1950,7 @@ fn main() {
                     },
                     move |_, cx| {
                         cx.new(|cx| {
-                            let mut w = LoginWindow::new(init_paths, init_cfg);
+                            let mut w = LoginWindow::new(init_paths, init_cfg, cx.focus_handle());
                             w.start_live_qr(cx);
                             w
                         })

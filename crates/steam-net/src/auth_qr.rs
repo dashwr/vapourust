@@ -313,7 +313,7 @@ pub fn begin_qr_auth_session_live(device_name: &str) -> Result<LiveQrChallenge, 
             "10",
             "-X",
             "POST",
-            "https://api.steampowered.com/IAuthenticationService/BeginAuthSessionViaQR/v1/",
+            "https://api.steampowered.com/IAuthenticationService/BeginAuthSessionViaQR/v1/?format=json",
             "--data-urlencode",
             &format!("input_protobuf_encoded={b64}"),
         ])
@@ -342,7 +342,7 @@ pub fn poll_qr_auth_session_live(
             "10",
             "-X",
             "POST",
-            "https://api.steampowered.com/IAuthenticationService/PollAuthSessionStatus/v1/",
+            "https://api.steampowered.com/IAuthenticationService/PollAuthSessionStatus/v1/?format=json",
             "--data-urlencode",
             &format!("input_protobuf_encoded={b64}"),
         ])

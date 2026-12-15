@@ -4,7 +4,7 @@ use crate::menus::{MenuAction, MenuId};
 use crate::theme::ThemeId;
 use crate::views::deck_mode::{DeckHomeFeed, DeckPage, DeckTab, QuickAccessTab};
 use crate::views::library::LibraryFilter;
-use crate::views::login::LoginMode;
+use crate::views::login::{LoginField, LoginMode};
 use crate::views::settings::SettingsSection;
 
 /// External Steam web routes opened from Game Detail Chromium link buttons.
@@ -140,5 +140,6 @@ pub enum UiAction {
     LoginToggleHelp,
     LoginBackToSignIn,
     LoginConfirmLibrary,
+    LoginFocusField(LoginField),
     LoginSignOut,
 }

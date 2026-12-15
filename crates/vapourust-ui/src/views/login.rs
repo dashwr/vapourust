@@ -25,15 +25,28 @@ pub enum LoginStep {
     LibrarySetup,
 }
 
+/// Editable input field in the login window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LoginField {
+    #[default]
+    Username,
+    Password,
+    GuardCode,
+}
+
 /// UI state for the Steam login window.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LoginViewState {
     pub step: LoginStep,
     pub mode: LoginMode,
     pub username: String,
+    pub password: String,
+    pub guard_code: String,
+    pub active_field: LoginField,
     pub guard_prompt: Option<String>,
     pub qr_modules: Option<(usize, Vec<bool>)>,
     pub status_text: String,
+    pub error_text: Option<String>,
     pub detected_steam_account: Option<String>,
     pub detected_steam_library: Option<String>,
     pub show_help: bool,
@@ -62,8 +75,9 @@ pub fn render_login_view(
     let on_create = on_action.clone();
     let footer = div()
         .w_full()
+        .h(px(44.0))
+        .flex_shrink_0()
         .px(px(32.0))
-        .py(px(12.0))
         .bg(rgb(colors.bg_surface))
         .flex()
         .flex_row()
@@ -119,10 +133,17 @@ pub fn render_login_view(
 }
 
 fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: &OnAction) -> Div {
-    let username_display = if state.username.is_empty() {
+    let username_empty = state.username.is_empty();
+    let username_display = if username_empty {
         "Enter Steam account name".to_string()
     } else {
         state.username.clone()
+    };
+    let password_empty = state.password.is_empty();
+    let password_display = if password_empty {
+        "Enter password".to_string()
+    } else {
+        "•".repeat(state.password.chars().count())
     };
 
     let on_remember = on_action.clone();
@@ -204,12 +225,27 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
         .flex_col()
         .gap(px(12.0))
         .child(input_box(
+            "login-input-username",
             "SIGN IN WITH ACCOUNT NAME",
             &username_display,
+            username_empty,
             true,
+            state.active_field == LoginField::Username,
+            LoginField::Username,
             colors,
+            on_action,
         ))
-        .child(input_box("PASSWORD", "••••••••", false, colors))
+        .child(input_box(
+            "login-input-password",
+            "PASSWORD",
+            &password_display,
+            password_empty,
+            false,
+            state.active_field == LoginField::Password,
+            LoginField::Password,
+            colors,
+            on_action,
+        ))
         .child(remember_row)
         .child(
             div()
@@ -301,6 +337,21 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
             .child(left_col)
             .child(right_col),
     );
+
+    if let Some(err) = &state.error_text {
+        container = container.child(
+            div()
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(3.0))
+                .bg(rgb(colors.bg_surface))
+                .border_1()
+                .border_color(rgb(0xd94b4b))
+                .text_xs()
+                .text_color(rgb(0xf28b82))
+                .child(SharedString::from(err.clone())),
+        );
+    }
 
     if !state.status_text.is_empty() {
         container = container.child(
@@ -422,7 +473,39 @@ fn render_steam_guard_step(
                         .child(SharedString::from(prompt.to_string())),
                 ),
         )
-        .child(input_box("STEAM GUARD CODE", "• • • • •", false, colors))
+        .child({
+            let guard_empty = state.guard_code.is_empty();
+            let guard_display = if guard_empty {
+                "Enter 5-character code".to_string()
+            } else {
+                state.guard_code.clone()
+            };
+            input_box(
+                "login-input-guard",
+                "STEAM GUARD CODE",
+                &guard_display,
+                guard_empty,
+                false,
+                state.active_field == LoginField::GuardCode,
+                LoginField::GuardCode,
+                colors,
+                on_action,
+            )
+        })
+        .when_some(state.error_text.clone(), |el, err| {
+            el.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(3.0))
+                    .bg(rgb(colors.bg_surface))
+                    .border_1()
+                    .border_color(rgb(0xd94b4b))
+                    .text_xs()
+                    .text_color(rgb(0xf28b82))
+                    .child(SharedString::from(err)),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -528,7 +611,19 @@ fn render_library_setup_step(
         )
 }
 
-fn input_box(label: &str, value: &str, accent_label: bool, colors: &ThemeColors) -> Div {
+#[allow(clippy::too_many_arguments)]
+fn input_box(
+    id: &'static str,
+    label: &str,
+    value: &str,
+    is_placeholder: bool,
+    accent_label: bool,
+    is_active: bool,
+    field: LoginField,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
+    let on_focus = on_action.clone();
     div()
         .flex()
         .flex_col()
@@ -550,14 +645,26 @@ fn input_box(label: &str, value: &str, accent_label: bool, colors: &ThemeColors)
         )
         .child(
             div()
+                .id(id)
                 .h(px(38.0))
                 .px(px(10.0))
                 .rounded(px(3.0))
                 .bg(rgb(colors.bg_input))
+                .when(is_active, |el| {
+                    el.border_1().border_color(rgb(colors.accent))
+                })
                 .flex()
                 .items_center()
                 .text_sm()
-                .text_color(rgb(colors.text_primary))
+                .text_color(rgb(if is_placeholder {
+                    colors.text_muted
+                } else {
+                    colors.text_primary
+                }))
+                .cursor_pointer()
+                .on_click(move |_ev, win, cx| {
+                    on_focus(UiAction::LoginFocusField(field), win, cx);
+                })
                 .child(value.to_string()),
         )
 }
