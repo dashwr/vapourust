@@ -138,6 +138,7 @@ impl Render for VapourustShell {
         if self.config.mode == AppMode::Deck {
             return div()
                 .size_full()
+                .font_family("Noto Sans")
                 .bg(rgb(c.bg_window))
                 .text_color(rgb(c.text_primary))
                 .child(render_deck_mode(&self.deck_mode, &self.library.games, c));
@@ -306,6 +307,7 @@ impl Render for VapourustShell {
 
         div()
             .size_full()
+            .font_family("Noto Sans")
             .flex()
             .flex_col()
             .bg(rgb(c.bg_window))
