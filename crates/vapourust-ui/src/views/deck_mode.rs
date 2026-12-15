@@ -216,6 +216,10 @@ pub fn render_deck_mode(
         DeckPage::Downloads => 5,
     };
 
+    let needs_back_clearance = state.can_go_back && !matches!(state.page, DeckPage::GameDetail(_));
+    let page_anim_ms = if settings.reduce_motion { 0 } else { 180 };
+    let page_slide_px = if settings.reduce_motion { 0.0 } else { 12.0 };
+
     let content_area = div()
         .relative()
         .flex_1()
@@ -228,13 +232,15 @@ pub fn render_deck_mode(
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
+                .when(needs_back_clearance, |el| el.pt(px(44.0)))
                 .flex()
                 .flex_col()
                 .child(page_content)
                 .with_animation(
                     ("deck-page-transition", page_key),
-                    Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 12.0)),
+                    Animation::new(Duration::from_millis(page_anim_ms))
+                        .with_easing(ease_out_quint()),
+                    move |el, delta| el.opacity(delta).mt(px((1.0 - delta) * page_slide_px)),
                 ),
         );
 

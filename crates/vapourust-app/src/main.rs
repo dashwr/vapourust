@@ -99,8 +99,16 @@ impl VapourustShell {
             controller_connected: has_connected_controller(),
             deck_sort_alpha: true,
             deck_history: Vec::new(),
-            sound: SoundPlayer::new(ui_sounds_enabled),
+            sound: SoundPlayer::with_steam_root(ui_sounds_enabled, steam_root),
             webview: webview_router::WebViewRouter::default(),
+        }
+    }
+
+    fn effective_colors(&self) -> vapourust_ui::theme::ThemeColors {
+        if self.settings.high_contrast {
+            self.theme.colors.with_high_contrast()
+        } else {
+            self.theme.colors
         }
     }
 
@@ -118,7 +126,7 @@ impl VapourustShell {
 
     fn open_friends_window(&self, cx: &mut Context<Self>) {
         let state = self.friends.clone();
-        let colors = self.theme.colors;
+        let colors = self.effective_colors();
         let shell_entity = cx.entity().clone();
         let bounds = Bounds::centered(None, size(px(860.0), px(600.0)), cx);
         std::mem::drop(cx.open_window(
@@ -146,7 +154,7 @@ impl VapourustShell {
     fn open_web_window(&self, title: String, url: String, cx: &mut Context<Self>) {
         let mut router = webview_router::WebViewRouter::default();
         router.open_url(&url);
-        let colors = self.theme.colors;
+        let colors = self.effective_colors();
         let bounds = Bounds::centered(None, size(px(1100.0), px(740.0)), cx);
         let title_for_bar = title.clone();
         std::mem::drop(cx.open_window(
@@ -187,7 +195,7 @@ impl VapourustShell {
         let _ = self.config.save_atomic(&self.paths);
     }
 
-    fn handle_action(&mut self, action: UiAction, _window: &mut Window, cx: &mut Context<Self>) {
+    fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             UiAction::SetNav(tab) => {
                 self.sound.play(UiSound::Nav);
@@ -606,7 +614,10 @@ impl VapourustShell {
                 self.settings.chat_font_size_idx = idx;
             }
             UiAction::SetUiScale(val) => {
+                self.sound.play(UiSound::Nav);
                 self.settings.ui_scale_0_to_1 = val.clamp(0.0, 1.0);
+                let scale = 0.8 + self.settings.ui_scale_0_to_1 * 0.4;
+                window.set_rem_size(px(16.0 * scale));
             }
             UiAction::ToggleHighContrast => {
                 self.sound.play(UiSound::Confirm);
@@ -751,7 +762,8 @@ impl Render for VapourustShell {
             });
         });
 
-        let c = &self.theme.colors;
+        let colors = self.effective_colors();
+        let c = &colors;
         let show_glyphs = self.has_controller();
         let web_view = if self.deck_mode.page == DeckPage::WebView {
             Some(

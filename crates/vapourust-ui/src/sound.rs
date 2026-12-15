@@ -27,6 +27,17 @@ impl UiSound {
         }
     }
 
+    fn steam_deck_filename(self) -> &'static str {
+        match self {
+            Self::Nav => "deck_ui_navigation.wav",
+            Self::Confirm => "deck_ui_default_activation.wav",
+            Self::Back => "deck_ui_out_of_game_detail.wav",
+            Self::DrawerOpen => "deck_ui_side_menu_fly_in.wav",
+            Self::DrawerClose => "deck_ui_side_menu_fly_out.wav",
+            Self::Notice => "deck_ui_show_modal.wav",
+        }
+    }
+
     /// Generates a short 16-bit mono 22050 Hz PCM WAV buffer for this sound.
     pub fn to_wav_bytes(self) -> Vec<u8> {
         let sample_rate: u32 = 22_050;
@@ -94,12 +105,18 @@ pub struct SoundPlayer {
 }
 
 impl SoundPlayer {
-    /// Initializes cached WAV files under `~/.cache/vapourust/sounds` and spawns a worker thread.
+    /// Initializes sound playback with synthesized fallback WAV files.
     pub fn new(enabled: bool) -> Self {
+        Self::with_steam_root(enabled, None)
+    }
+
+    /// Initializes sound playback, preferring official Steam Deck WAV files from `steam_root`.
+    pub fn with_steam_root(enabled: bool, steam_root: Option<PathBuf>) -> Self {
         if std::env::var("VAPOURUST_TEST_MODE").as_deref() == Ok("1") {
             return Self { tx: None, enabled };
         }
 
+        let steam_sounds_dir = resolve_steam_sounds_dir(steam_root);
         let cache_dir = resolve_sound_cache_dir();
         if let Some(dir) = &cache_dir {
             let _ = std::fs::create_dir_all(dir);
@@ -130,7 +147,11 @@ impl SoundPlayer {
                         while let Ok(newer) = rx.try_recv() {
                             latest = newer;
                         }
-                        let path = dir.join(latest.filename());
+                        let path = steam_sounds_dir
+                            .as_ref()
+                            .map(|s| s.join(latest.steam_deck_filename()))
+                            .filter(|p| p.is_file())
+                            .unwrap_or_else(|| dir.join(latest.filename()));
                         let _ = Command::new(cmd).arg(&path).output();
                     }
                 })
@@ -153,6 +174,27 @@ impl SoundPlayer {
             let _ = tx.send(sound);
         }
     }
+}
+
+fn resolve_steam_sounds_dir(steam_root: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(root) = steam_root {
+        let candidate = root.join("steamui/sounds");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        for rel in [
+            ".local/share/Steam/steamui/sounds",
+            ".steam/steam/steamui/sounds",
+        ] {
+            let candidate = PathBuf::from(&home).join(rel);
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 fn resolve_sound_cache_dir() -> Option<PathBuf> {

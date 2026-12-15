@@ -115,6 +115,27 @@ impl ThemeColors {
             danger: 0xd64545,
         }
     }
+
+    /// Returns a high-contrast variant of this color palette for accessibility mode.
+    pub const fn with_high_contrast(self) -> Self {
+        Self {
+            bg_window: 0x05070a,
+            bg_surface: 0x11151c,
+            bg_surface_alt: 0x202836,
+            bg_elevated: 0x1b222e,
+            bg_input: 0x090c11,
+            bg_sidebar: 0x0c1016,
+            bg_topbar: 0x040608,
+            text_primary: 0xffffff,
+            text_secondary: 0xdbe4f0,
+            text_muted: 0xa2b2c8,
+            accent: 0x4db8ff,
+            play_green: 0x62d932,
+            status_online: 0x66e3ff,
+            status_ingame: 0xa6e244,
+            danger: 0xff5a5a,
+        }
+    }
 }
 
 impl Default for ThemeColors {

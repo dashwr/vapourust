@@ -247,6 +247,9 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
         .position(|s| *s == state.active_section)
         .unwrap_or(0) as u64;
 
+    let anim_ms = if state.reduce_motion { 0 } else { 170 };
+    let slide_px = if state.reduce_motion { 0.0 } else { 10.0 };
+
     div()
         .w_full()
         .h_full()
@@ -263,8 +266,8 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
                 .p(px(24.0))
                 .child(div().w_full().child(content).with_animation(
                     ("settings-section-transition", section_idx),
-                    Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 10.0)),
+                    Animation::new(Duration::from_millis(anim_ms)).with_easing(ease_out_quint()),
+                    move |el, delta| el.opacity(delta).mt(px((1.0 - delta) * slide_px)),
                 )),
         )
 }
