@@ -457,3 +457,112 @@ pub fn render_notice_modal(
                 ),
         )
 }
+
+/// Non-native client-side title bar shared across all vapourust windows.
+pub fn render_window_titlebar(
+    title: impl Into<SharedString>,
+    is_main: bool,
+    colors: &ThemeColors,
+) -> Div {
+    let title_str: SharedString = title.into();
+    div()
+        .h(px(32.0))
+        .w_full()
+        .flex_shrink_0()
+        .bg(rgb(colors.bg_topbar))
+        .px(px(12.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .id("csd-drag-area")
+                .flex_1()
+                .h_full()
+                .window_control_area(gpui::WindowControlArea::Drag)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    gpui::img(crate::icons::vapourust_mark_image())
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .object_fit(gpui::ObjectFit::Contain),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.text_secondary))
+                        .child(title_str),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .id("csd-btn-minimize")
+                        .w(px(26.0))
+                        .h(px(22.0))
+                        .rounded(px(6.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.bg_surface)))
+                        .on_click(|_ev, window, _cx| {
+                            window.minimize_window();
+                        })
+                        .child(div().w(px(9.0)).h(px(1.5)).bg(rgb(colors.text_secondary))),
+                )
+                .child(
+                    div()
+                        .id("csd-btn-maximize")
+                        .w(px(26.0))
+                        .h(px(22.0))
+                        .rounded(px(6.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.bg_surface)))
+                        .on_click(|_ev, window, _cx| {
+                            window.zoom_window();
+                        })
+                        .child(
+                            div()
+                                .w(px(9.0))
+                                .h(px(9.0))
+                                .rounded(px(2.0))
+                                .border_1()
+                                .border_color(rgb(colors.text_secondary)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("csd-btn-close")
+                        .w(px(26.0))
+                        .h(px(22.0))
+                        .rounded(px(6.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0xd94b4b)))
+                        .on_click(move |_ev, window, cx| {
+                            if is_main {
+                                cx.quit();
+                            } else {
+                                window.remove_window();
+                            }
+                        })
+                        .child(icon_svg(IconId::X, 12.0, colors.text_secondary)),
+                ),
+        )
+}

@@ -17,7 +17,7 @@ use steam_social::friends::FriendsRoster;
 use tracing_subscriber::EnvFilter;
 use vapourust_ui::actions::{GameWebRoute, NavTab, OnAction, UiAction};
 use vapourust_ui::artwork::resolve_game_artwork;
-use vapourust_ui::components::render_notice_modal;
+use vapourust_ui::components::{render_notice_modal, render_window_titlebar};
 use vapourust_ui::controller::has_connected_controller;
 use vapourust_ui::icons::{icon_svg, IconId};
 use vapourust_ui::menus::{render_menu_overlay, MenuAction, MenuId, MenuState};
@@ -53,6 +53,7 @@ struct VapourustShell {
     notice: Option<(String, String)>,
     controller_connected: bool,
     deck_sort_alpha: bool,
+    deck_history: Vec<DeckPage>,
     sound: SoundPlayer,
     webview: webview_router::WebViewRouter,
 }
@@ -66,6 +67,9 @@ impl VapourustShell {
         if library.selected_app_id.is_none() {
             library.selected_app_id = library.games.first().map(|g| g.app_id);
         }
+
+        let mut config = config;
+        config.mode = AppMode::Deck;
 
         let settings = SettingsState {
             active_theme: config.theme_id.clone(),
@@ -94,11 +98,80 @@ impl VapourustShell {
             notice: None,
             controller_connected: has_connected_controller(),
             deck_sort_alpha: true,
+            deck_history: Vec::new(),
             sound: SoundPlayer::new(ui_sounds_enabled),
             webview: webview_router::WebViewRouter::default(),
         }
     }
 
+    fn has_controller(&self) -> bool {
+        self.controller_connected || self.settings.preview_controller_glyphs
+    }
+
+    fn push_deck_page(&mut self, next: DeckPage) {
+        if self.deck_mode.page != next {
+            self.deck_history.push(self.deck_mode.page);
+            self.deck_mode.page = next;
+        }
+        self.deck_mode.can_go_back = !self.deck_history.is_empty();
+    }
+
+    fn open_friends_window(&self, cx: &mut Context<Self>) {
+        let state = self.friends.clone();
+        let colors = self.theme.colors;
+        let shell_entity = cx.entity().clone();
+        let bounds = Bounds::centered(None, size(px(860.0), px(600.0)), cx);
+        std::mem::drop(cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("Friends & Chat".into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                app_id: Some("vapourust".to_string()),
+                ..Default::default()
+            },
+            move |_, cx| {
+                cx.new(|_| FriendsWindow {
+                    shell: shell_entity,
+                    state,
+                    colors,
+                })
+            },
+        ));
+    }
+
+    fn open_web_window(&self, title: String, url: String, cx: &mut Context<Self>) {
+        let mut router = webview_router::WebViewRouter::default();
+        router.open_url(&url);
+        let colors = self.theme.colors;
+        let bounds = Bounds::centered(None, size(px(1100.0), px(740.0)), cx);
+        let title_for_bar = title.clone();
+        std::mem::drop(cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title.into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                app_id: Some("vapourust".to_string()),
+                ..Default::default()
+            },
+            move |_, cx| {
+                cx.new(|_| WebWindow {
+                    title: title_for_bar,
+                    router,
+                    colors,
+                })
+            },
+        ));
+    }
+
+    #[allow(dead_code)]
     fn toggle_mode(&mut self) {
         self.config.mode = match self.config.mode {
             AppMode::Desktop => AppMode::Deck,
@@ -141,9 +214,12 @@ impl VapourustShell {
             UiAction::CloseSettings => {
                 self.sound.play(UiSound::Back);
                 self.show_settings = false;
-                if self.config.mode == AppMode::Deck {
+                if let Some(prev) = self.deck_history.pop() {
+                    self.deck_mode.page = prev;
+                } else {
                     self.deck_mode.page = DeckPage::Library;
                 }
+                self.deck_mode.can_go_back = !self.deck_history.is_empty();
             }
             UiAction::OpenLogin => {
                 self.sound.play(UiSound::DrawerOpen);
@@ -162,6 +238,14 @@ impl VapourustShell {
                     self.menus.close();
                 } else {
                     self.menus.open(menu_id, app_id);
+                }
+            }
+            UiAction::ToggleMenuSubmenu(idx) => {
+                self.sound.play(UiSound::Nav);
+                if self.menus.active_submenu == Some(idx) {
+                    self.menus.active_submenu = None;
+                } else {
+                    self.menus.active_submenu = Some(idx);
                 }
             }
             UiAction::CloseMenu => {
@@ -187,22 +271,16 @@ impl VapourustShell {
                     self.deck_mode.steam_menu_open = false;
                 } else if self.deck_mode.quick_access_open {
                     self.deck_mode.quick_access_open = false;
-                } else if self.config.mode == AppMode::Deck {
-                    self.deck_mode.page = match self.deck_mode.page {
-                        DeckPage::GameDetail(_) => DeckPage::Library,
-                        DeckPage::Settings | DeckPage::Friends | DeckPage::Downloads => {
-                            DeckPage::Library
-                        }
-                        DeckPage::Library | DeckPage::Home => DeckPage::Home,
-                    };
-                } else if self.show_settings {
-                    self.show_settings = false;
-                } else if self.show_login {
-                    self.show_login = false;
+                } else if let Some(prev) = self.deck_history.pop() {
+                    if prev != DeckPage::WebView {
+                        self.webview.close();
+                    }
+                    self.deck_mode.page = prev;
                 } else {
-                    self.nav = NavTab::Library;
                     self.webview.close();
+                    self.deck_mode.page = DeckPage::Library;
                 }
+                self.deck_mode.can_go_back = !self.deck_history.is_empty();
             }
             UiAction::ExecuteMenuAction(menu_action) => {
                 self.menus.close();
@@ -228,33 +306,59 @@ impl VapourustShell {
                     }
                     MenuAction::OpenFriends => {
                         self.sound.play(UiSound::Nav);
-                        self.nav = NavTab::Friends;
-                        self.show_settings = false;
-                        self.webview.close();
+                        self.deck_mode.steam_menu_open = false;
+                        if self.has_controller() {
+                            self.push_deck_page(DeckPage::Friends);
+                        } else {
+                            self.open_friends_window(cx);
+                        }
                     }
                     MenuAction::OpenDownloads => {
                         self.sound.play(UiSound::Nav);
-                        self.nav = NavTab::Downloads;
-                        self.show_settings = false;
-                        self.webview.close();
+                        self.deck_mode.steam_menu_open = false;
+                        self.push_deck_page(DeckPage::Downloads);
                     }
                     MenuAction::OpenStore => {
                         self.sound.play(UiSound::Nav);
-                        self.nav = NavTab::Store;
-                        self.show_settings = false;
-                        self.webview.open_for_nav(NavTab::Store);
+                        self.deck_mode.steam_menu_open = false;
+                        if self.has_controller() {
+                            self.webview.open_for_nav(NavTab::Store);
+                            self.push_deck_page(DeckPage::WebView);
+                        } else {
+                            self.open_web_window(
+                                "Steam Store".to_string(),
+                                "https://store.steampowered.com".to_string(),
+                                cx,
+                            );
+                        }
                     }
                     MenuAction::OpenCommunity => {
                         self.sound.play(UiSound::Nav);
-                        self.nav = NavTab::Community;
-                        self.show_settings = false;
-                        self.webview.open_for_nav(NavTab::Community);
+                        self.deck_mode.steam_menu_open = false;
+                        if self.has_controller() {
+                            self.webview.open_for_nav(NavTab::Community);
+                            self.push_deck_page(DeckPage::WebView);
+                        } else {
+                            self.open_web_window(
+                                "Steam Community".to_string(),
+                                "https://steamcommunity.com".to_string(),
+                                cx,
+                            );
+                        }
                     }
                     MenuAction::OpenProfile => {
                         self.sound.play(UiSound::Nav);
-                        self.nav = NavTab::Profile;
-                        self.show_settings = false;
-                        self.webview.open_for_nav(NavTab::Profile);
+                        self.deck_mode.steam_menu_open = false;
+                        if self.has_controller() {
+                            self.webview.open_for_nav(NavTab::Profile);
+                            self.push_deck_page(DeckPage::WebView);
+                        } else {
+                            self.open_web_window(
+                                "Steam Profile".to_string(),
+                                "https://steamcommunity.com/my".to_string(),
+                                cx,
+                            );
+                        }
                     }
                     MenuAction::SetUserStatus(status) => {
                         self.sound.play(UiSound::Confirm);
@@ -345,10 +449,6 @@ impl VapourustShell {
             UiAction::OpenGameWebUrl(app_id, route) => {
                 self.sound.play(UiSound::Confirm);
                 let url = route.url_for_app(app_id);
-                self.webview.open_url(&url);
-                if self.config.mode == AppMode::Deck {
-                    self.config.mode = AppMode::Desktop;
-                }
                 self.nav = match route {
                     GameWebRoute::StorePage => NavTab::Store,
                     GameWebRoute::CommunityHub
@@ -356,8 +456,12 @@ impl VapourustShell {
                     | GameWebRoute::Guides
                     | GameWebRoute::Support => NavTab::Community,
                 };
-                self.show_settings = false;
-                self.show_login = false;
+                if self.has_controller() {
+                    self.webview.open_url(&url);
+                    self.push_deck_page(DeckPage::WebView);
+                } else {
+                    self.open_web_window(route.label().to_string(), url, cx);
+                }
             }
             UiAction::ToggleReviewModal(open) => {
                 self.sound.play(if open {
@@ -390,9 +494,13 @@ impl VapourustShell {
             }
             UiAction::SetDeckPage(page) => {
                 self.sound.play(UiSound::Nav);
-                self.deck_mode.page = page;
                 self.deck_mode.steam_menu_open = false;
                 self.deck_mode.quick_access_open = false;
+                if page == DeckPage::Friends && !self.has_controller() {
+                    self.open_friends_window(cx);
+                } else {
+                    self.push_deck_page(page);
+                }
             }
             UiAction::SetDeckTab(tab) => {
                 self.sound.play(UiSound::Nav);
@@ -644,30 +752,68 @@ impl Render for VapourustShell {
         });
 
         let c = &self.theme.colors;
+        let show_glyphs = self.has_controller();
+        let web_view = if self.deck_mode.page == DeckPage::WebView {
+            Some(
+                webview_router::render_webview_panel(&self.webview, self.nav, c, &on_action)
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
 
-        if self.config.mode == AppMode::Deck {
-            let show_glyphs = self.controller_connected || self.settings.preview_controller_glyphs;
-            let mut deck_root = div()
+        let mut deck_root =
+            div()
                 .relative()
                 .size_full()
                 .font_family("Noto Sans")
+                .flex()
+                .flex_col()
                 .bg(rgb(c.bg_window))
                 .text_color(rgb(c.text_primary))
-                .child(render_deck_mode(
-                    &self.deck_mode,
-                    &self.library.games,
-                    &self.game_detail,
-                    &self.settings,
-                    &self.friends,
-                    show_glyphs,
-                    c,
-                    &on_action,
+                .child(render_window_titlebar("vapourust", true, c))
+                .child(div().relative().flex_1().w_full().overflow_hidden().child(
+                    render_deck_mode(
+                        &self.deck_mode,
+                        &self.library.games,
+                        &self.game_detail,
+                        &self.settings,
+                        &self.friends,
+                        web_view,
+                        show_glyphs,
+                        c,
+                        &on_action,
+                    ),
                 ));
-            if let Some((title, reason)) = &self.notice {
-                deck_root = deck_root.child(render_notice_modal(title, reason, c, &on_action));
-            }
-            return deck_root;
+
+        if let Some(menu_overlay) = render_menu_overlay(&self.menus, c, &on_action) {
+            deck_root = deck_root.child(menu_overlay);
         }
+
+        if let Some((title, reason)) = &self.notice {
+            deck_root = deck_root.child(render_notice_modal(title, reason, c, &on_action));
+        }
+
+        deck_root
+    }
+}
+
+impl VapourustShell {
+    /// Archived Desktop Mode renderer kept for future opt-in restoration.
+    #[allow(dead_code)]
+    fn render_archived_desktop(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let entity = cx.entity().clone();
+        let on_action: OnAction = Rc::new(move |action, window, app| {
+            entity.update(app, |this, cx| {
+                this.handle_action(action, window, cx);
+            });
+        });
+
+        let c = &self.theme.colors;
 
         let menu_btn = |id: &'static str, label: &'static str, menu: MenuId| {
             let act = on_action.clone();
@@ -980,6 +1126,75 @@ impl Render for VapourustShell {
     }
 }
 
+struct FriendsWindow {
+    shell: gpui::Entity<VapourustShell>,
+    state: FriendsViewState,
+    colors: vapourust_ui::theme::ThemeColors,
+}
+
+impl Render for FriendsWindow {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = self.shell.clone();
+        let on_action: OnAction = Rc::new(move |action, window, app| {
+            shell.update(app, |this, cx| {
+                this.handle_action(action, window, cx);
+            });
+        });
+
+        div()
+            .size_full()
+            .font_family("Noto Sans")
+            .flex()
+            .flex_col()
+            .bg(rgb(self.colors.bg_window))
+            .text_color(rgb(self.colors.text_primary))
+            .child(render_window_titlebar(
+                "Friends & Chat",
+                false,
+                &self.colors,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(render_friends_view(&self.state, &self.colors, &on_action)),
+            )
+    }
+}
+
+struct WebWindow {
+    title: String,
+    router: webview_router::WebViewRouter,
+    colors: vapourust_ui::theme::ThemeColors,
+}
+
+impl Render for WebWindow {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let on_action = vapourust_ui::actions::noop_action();
+        div()
+            .size_full()
+            .font_family("Noto Sans")
+            .flex()
+            .flex_col()
+            .bg(rgb(self.colors.bg_window))
+            .text_color(rgb(self.colors.text_primary))
+            .child(render_window_titlebar(
+                self.title.clone(),
+                false,
+                &self.colors,
+            ))
+            .child(div().flex_1().w_full().overflow_hidden().child(
+                webview_router::render_webview_panel(
+                    &self.router,
+                    NavTab::Store,
+                    &self.colors,
+                    &on_action,
+                ),
+            ))
+    }
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -1014,8 +1229,10 @@ fn main() {
             let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_decorations: Some(gpui::WindowDecorations::Client),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("vapourust".into()),
+                        appears_transparent: true,
                         ..Default::default()
                     }),
                     app_id: Some("vapourust".to_string()),

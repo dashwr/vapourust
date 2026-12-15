@@ -79,6 +79,7 @@ pub enum UiAction {
     OpenLogin,
     CloseLogin,
     OpenMenu(MenuId, Option<u32>),
+    ToggleMenuSubmenu(usize),
     CloseMenu,
     ExecuteMenuAction(MenuAction),
     ShowNotice { title: String, reason: String },

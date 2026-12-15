@@ -60,8 +60,6 @@ fn render_hero_header(game: &GameItem, colors: &ThemeColors) -> Div {
         .flex_shrink_0()
         .overflow_hidden()
         .bg(rgb(colors.bg_surface))
-        .border_b_1()
-        .border_color(rgb(colors.bg_surface_alt))
         .flex()
         .flex_col()
         .justify_end();
@@ -76,16 +74,8 @@ fn render_hero_header(game: &GameItem, colors: &ThemeColors) -> Div {
         );
     }
 
-    // Subtle dark bottom scrim (flat semi-transparent overlay, no gradients)
-    hero = hero.child(
-        div()
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .h(px(140.0))
-            .bg(rgba(0x0b0d10cc)),
-    );
+    // Subtle uniform scrim over hero artwork for readable logo contrast without a hard horizontal cut
+    hero = hero.child(div().absolute().inset_0().bg(rgba(0x0b0d1044)));
 
     let foreground =
         if let Some(logo_path) = &game.artwork.logo {

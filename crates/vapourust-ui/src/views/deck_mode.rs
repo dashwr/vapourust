@@ -1,6 +1,6 @@
 //! Fullscreen controller-first Deck Mode view and navigation overlays.
 
-use crate::actions::{NavTab, OnAction, UiAction};
+use crate::actions::{OnAction, UiAction};
 use crate::controller::{controller_glyph_svg, ControllerGlyph};
 use crate::focus_nav::{FocusGrid, FOCUS_RING_WIDTH_PX};
 use crate::icons::{
@@ -24,6 +24,7 @@ pub enum DeckPage {
     #[default]
     Library,
     GameDetail(u32),
+    WebView,
     Settings,
     Friends,
     Downloads,
@@ -135,6 +136,7 @@ pub struct DeckModeState {
     pub steam_menu_open: bool,
     pub quick_access_open: bool,
     pub quick_access_tab: QuickAccessTab,
+    pub can_go_back: bool,
     pub focus: FocusGrid,
 }
 
@@ -146,11 +148,12 @@ pub fn render_deck_mode(
     game_detail: &GameDetailState,
     settings: &SettingsState,
     friends: &FriendsViewState,
+    web_view: Option<gpui::AnyElement>,
     show_controller_glyphs: bool,
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
-    let top_bar = render_top_bar(state.page, friends.friends.len(), colors, on_action);
+    let top_bar = render_top_bar(friends.friends.len(), colors, on_action);
 
     let page_content = match state.page {
         DeckPage::Home => div()
@@ -182,6 +185,13 @@ pub fn render_deck_mode(
                 ))
             }
         }
+        DeckPage::WebView => {
+            let mut slot = div().flex_1().overflow_hidden().flex().flex_col();
+            if let Some(wv) = web_view {
+                slot = slot.child(wv);
+            }
+            slot
+        }
         DeckPage::Settings => div()
             .flex_1()
             .overflow_hidden()
@@ -200,6 +210,7 @@ pub fn render_deck_mode(
         DeckPage::Home => 0,
         DeckPage::Library => 1,
         DeckPage::GameDetail(app_id) => 10_000 + u64::from(app_id),
+        DeckPage::WebView => 2,
         DeckPage::Settings => 3,
         DeckPage::Friends => 4,
         DeckPage::Downloads => 5,
@@ -240,6 +251,44 @@ pub fn render_deck_mode(
         .child(content_area)
         .child(hints_bar);
 
+    if state.can_go_back && !state.steam_menu_open && !state.quick_access_open {
+        let on_back = on_action.clone();
+        root = root.child(
+            div()
+                .id("deck-float-back")
+                .absolute()
+                .top(px(64.0))
+                .left(px(16.0))
+                .px(px(12.0))
+                .py(px(7.0))
+                .rounded(px(999.0))
+                .bg(rgb(colors.bg_elevated))
+                .occlude()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.bg_surface_alt)))
+                .on_click(move |_ev, win, cx| {
+                    on_back(UiAction::NavigateBack, win, cx);
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon_svg(IconId::ArrowLeft, 14.0, colors.text_primary))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.text_primary))
+                        .child("Back"),
+                )
+                .with_animation(
+                    "deck-float-back-fade",
+                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * -4.0)),
+                ),
+        );
+    }
+
     if state.steam_menu_open {
         root = root.child(render_steam_menu_overlay(state.page, colors, on_action));
     }
@@ -256,13 +305,7 @@ pub fn render_deck_mode(
     root
 }
 
-fn render_top_bar(
-    page: DeckPage,
-    friend_count: usize,
-    colors: &ThemeColors,
-    on_action: &OnAction,
-) -> Div {
-    let on_back = on_action.clone();
+fn render_top_bar(friend_count: usize, colors: &ThemeColors, on_action: &OnAction) -> Div {
     let on_menu = on_action.clone();
     let on_home = on_action.clone();
     let on_library = on_action.clone();
@@ -270,7 +313,6 @@ fn render_top_bar(
     let on_friends = on_action.clone();
     let on_downloads = on_action.clone();
     let on_settings = on_action.clone();
-    let on_desktop = on_action.clone();
     let on_globe = on_action.clone();
     let on_qam = on_action.clone();
 
@@ -300,21 +342,11 @@ fn render_top_bar(
         el
     };
 
-    let show_back = page != DeckPage::Home;
-
-    let mut left_group = div().flex().flex_row().items_center().gap(px(8.0));
-
-    if show_back {
-        left_group = left_group.child(
-            floating_pill("deck-float-back", IconId::ArrowLeft, Some("Back")).on_click(
-                move |_ev, win, cx| {
-                    on_back(UiAction::NavigateBack, win, cx);
-                },
-            ),
-        );
-    }
-
-    left_group = left_group
+    let left_group = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
         .child(
             floating_pill("deck-float-menu", IconId::MoreHorizontal, Some("Menu")).on_click(
                 move |_ev, win, cx| {
@@ -391,13 +423,6 @@ fn render_top_bar(
             floating_pill("deck-float-downloads", IconId::Download, None).on_click(
                 move |_ev, win, cx| {
                     on_downloads(UiAction::SetDeckPage(DeckPage::Downloads), win, cx);
-                },
-            ),
-        )
-        .child(
-            floating_pill("deck-float-desktop", IconId::Monitor, Some("Desktop")).on_click(
-                move |_ev, win, cx| {
-                    on_desktop(UiAction::ToggleMode, win, cx);
                 },
             ),
         )
@@ -916,7 +941,7 @@ fn render_steam_menu_overlay(
 ) -> gpui::Stateful<Div> {
     let on_backdrop = on_action.clone();
 
-    let items: [(&str, Option<DeckPage>); 9] = [
+    let items: [(&str, Option<DeckPage>); 7] = [
         ("Home", Some(DeckPage::Home)),
         ("Library", Some(DeckPage::Library)),
         ("Store", None),
@@ -924,8 +949,6 @@ fn render_steam_menu_overlay(
         ("Media", None),
         ("Downloads", Some(DeckPage::Downloads)),
         ("Settings", Some(DeckPage::Settings)),
-        ("Desktop Mode", None),
-        ("Power", None),
     ];
 
     let mut drawer = div()
@@ -967,11 +990,12 @@ fn render_steam_menu_overlay(
                 .on_click(move |_ev, win, cx| {
                     if let Some(page) = target_page {
                         on_item(UiAction::SetDeckPage(page), win, cx);
-                    } else if label == "Desktop Mode" {
-                        on_item(UiAction::ToggleMode, win, cx);
                     } else if label == "Store" {
-                        on_item(UiAction::ToggleMode, win, cx);
-                        on_item(UiAction::SetNav(NavTab::Store), win, cx);
+                        on_item(
+                            UiAction::ExecuteMenuAction(crate::menus::MenuAction::OpenStore),
+                            win,
+                            cx,
+                        );
                     } else {
                         on_item(
                             UiAction::ShowNotice {

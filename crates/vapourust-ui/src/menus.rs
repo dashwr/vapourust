@@ -1,4 +1,5 @@
 use crate::actions::{OnAction, UiAction};
+use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
 use gpui::{
     div, ease_out_quint, prelude::*, px, rgb, Animation, AnimationExt as _, Div, SharedString,
@@ -245,29 +246,47 @@ pub fn render_menu_overlay(
     };
 
     let items = MenuState::items_for(menu_id, state.context_app_id);
-    let mut row_idx = 0usize;
+    let mut active_sub_items: Option<(usize, Vec<MenuItem>)> = None;
 
-    for item in items {
+    for (idx, item) in items.into_iter().enumerate() {
         if !item.submenu.is_empty() {
+            let is_expanded = state.active_submenu == Some(idx);
+            let on_sub = on_action.clone();
+            if is_expanded {
+                active_sub_items = Some((idx, item.submenu.clone()));
+            }
             panel = panel.child(
                 div()
+                    .id(("menu-submenu-trigger", idx))
                     .px(px(12.0))
-                    .py(px(4.0))
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(colors.text_muted))
-                    .child(SharedString::from(item.label.clone())),
+                    .py(px(7.0))
+                    .mx(px(4.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(if is_expanded {
+                        colors.bg_surface_alt
+                    } else {
+                        colors.bg_elevated
+                    }))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(colors.bg_surface_alt)))
+                    .on_click(move |_ev, win, cx| {
+                        cx.stop_propagation();
+                        on_sub(UiAction::ToggleMenuSubmenu(idx), win, cx);
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(colors.text_primary))
+                            .child(SharedString::from(item.label.clone())),
+                    )
+                    .child(icon_svg(IconId::ChevronRight, 13.0, colors.text_secondary)),
             );
-
-            for sub in &item.submenu {
-                panel = panel.child(render_menu_item_row(row_idx, sub, true, colors, on_action));
-                row_idx += 1;
-            }
         } else {
-            panel = panel.child(render_menu_item_row(
-                row_idx, &item, false, colors, on_action,
-            ));
-            row_idx += 1;
+            panel = panel.child(render_menu_item_row(idx, &item, false, colors, on_action));
         }
 
         if item.separator_after {
@@ -292,17 +311,72 @@ pub fn render_menu_overlay(
         MenuId::Attachment => 8,
     };
 
-    Some(
-        div()
+    let mut overlay = div()
+        .absolute()
+        .inset_0()
+        .child(backdrop)
+        .child(panel.with_animation(
+            ("menu-panel-open", menu_anim_id),
+            Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
+        ));
+
+    if let Some((parent_idx, sub_items)) = active_sub_items {
+        let mut sub_panel = div()
+            .id(("menu-submenu-panel", parent_idx))
             .absolute()
-            .inset_0()
-            .child(backdrop)
-            .child(panel.with_animation(
-                ("menu-panel-open", menu_anim_id),
-                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
-            )),
-    )
+            .w(px(210.0))
+            .py(px(6.0))
+            .rounded(px(10.0))
+            .bg(rgb(colors.bg_elevated))
+            .occlude()
+            .flex()
+            .flex_col()
+            .on_click(|_ev, _win, cx| {
+                cx.stop_propagation();
+            });
+
+        sub_panel = match menu_id {
+            MenuId::GameContext => sub_panel
+                .top(px(140.0 + (parent_idx as f32) * 30.0))
+                .left(px(504.0)),
+            MenuId::Steam => sub_panel
+                .top(px(30.0 + (parent_idx as f32) * 30.0))
+                .left(px(242.0)),
+            MenuId::View => sub_panel
+                .top(px(30.0 + (parent_idx as f32) * 30.0))
+                .left(px(298.0)),
+            MenuId::Friends => sub_panel
+                .top(px(30.0 + (parent_idx as f32) * 30.0))
+                .left(px(346.0)),
+            MenuId::Games => sub_panel
+                .top(px(30.0 + (parent_idx as f32) * 30.0))
+                .left(px(410.0)),
+            MenuId::Help => sub_panel
+                .top(px(30.0 + (parent_idx as f32) * 30.0))
+                .left(px(470.0)),
+            MenuId::UserStatus => sub_panel.top(px(68.0)).right(px(250.0)),
+            MenuId::Attachment => sub_panel.bottom(px(64.0)).right(px(258.0)),
+        };
+
+        for (sub_idx, sub) in sub_items.iter().enumerate() {
+            sub_panel = sub_panel.child(render_menu_item_row(
+                1000 + sub_idx,
+                sub,
+                false,
+                colors,
+                on_action,
+            ));
+        }
+
+        overlay = overlay.child(sub_panel.with_animation(
+            ("menu-sub-open", parent_idx as u64),
+            Animation::new(Duration::from_millis(120)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta).ml(px((1.0 - delta) * -6.0)),
+        ));
+    }
+
+    Some(overlay)
 }
 
 fn render_menu_item_row(
