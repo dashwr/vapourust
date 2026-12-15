@@ -100,6 +100,7 @@ pub enum UiAction {
     // Deck Mode
     SetDeckPage(DeckPage),
     SetDeckTab(DeckTab),
+    ToggleLibraryLayout,
     CycleDeckTab(i8),
     CycleDeckSort,
     CycleDeckFilter,

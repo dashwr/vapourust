@@ -117,6 +117,12 @@ impl VapourustShell {
     }
 
     fn push_deck_page(&mut self, next: DeckPage) {
+        if matches!(next, DeckPage::Home | DeckPage::Library) {
+            self.deck_history.clear();
+            self.deck_mode.page = next;
+            self.deck_mode.can_go_back = false;
+            return;
+        }
         if self.deck_mode.page != next {
             self.deck_history.push(self.deck_mode.page);
             self.deck_mode.page = next;
@@ -449,6 +455,7 @@ impl VapourustShell {
             UiAction::SelectGame(app_id) => {
                 self.sound.play(UiSound::Nav);
                 self.library.selected_app_id = app_id;
+                self.deck_mode.selected_app_id = app_id;
                 self.game_detail.show_review_modal = false;
                 self.game_detail.show_achievements_modal = false;
             }
@@ -521,7 +528,14 @@ impl VapourustShell {
             UiAction::SetDeckTab(tab) => {
                 self.sound.play(UiSound::Nav);
                 self.deck_mode.active_tab = tab;
-                self.deck_mode.page = DeckPage::Library;
+                self.push_deck_page(DeckPage::Library);
+            }
+            UiAction::ToggleLibraryLayout => {
+                self.sound.play(UiSound::Confirm);
+                self.deck_mode.vertical_library = !self.deck_mode.vertical_library;
+                if self.deck_mode.selected_app_id.is_none() {
+                    self.deck_mode.selected_app_id = self.library.games.first().map(|g| g.app_id);
+                }
             }
             UiAction::CycleDeckTab(delta) => {
                 self.sound.play(UiSound::Nav);
@@ -536,7 +550,7 @@ impl VapourustShell {
                     (cur + 1) % all.len()
                 };
                 self.deck_mode.active_tab = all[next];
-                self.deck_mode.page = DeckPage::Library;
+                self.push_deck_page(DeckPage::Library);
             }
             UiAction::CycleDeckFilter => {
                 self.sound.play(UiSound::Nav);
@@ -546,7 +560,7 @@ impl VapourustShell {
                     .position(|t| *t == self.deck_mode.active_tab)
                     .unwrap_or(0);
                 self.deck_mode.active_tab = all[(cur + 1) % all.len()];
-                self.deck_mode.page = DeckPage::Library;
+                self.push_deck_page(DeckPage::Library);
             }
             UiAction::CycleDeckSort => {
                 self.sound.play(UiSound::Nav);

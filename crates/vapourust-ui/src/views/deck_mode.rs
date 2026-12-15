@@ -9,7 +9,9 @@ use crate::icons::{
 use crate::theme::ThemeColors;
 use crate::views::friends::{render_friends_view, FriendsViewState};
 use crate::views::game_detail::{render_game_detail, GameDetailState};
-use crate::views::library::GameItem;
+use crate::views::library::{
+    render_library_home, render_library_sidebar, GameItem, LibraryFilter, LibraryState,
+};
 use crate::views::settings::{render_settings, SettingsState};
 use gpui::{
     div, ease_out_quint, img, prelude::*, px, rgb, rgba, Animation, AnimationExt as _, Div,
@@ -137,6 +139,8 @@ pub struct DeckModeState {
     pub quick_access_open: bool,
     pub quick_access_tab: QuickAccessTab,
     pub can_go_back: bool,
+    pub vertical_library: bool,
+    pub selected_app_id: Option<u32>,
     pub focus: FocusGrid,
 }
 
@@ -163,6 +167,7 @@ pub fn render_deck_mode(
         DeckPage::Library => div().flex_1().overflow_hidden().child(render_library_page(
             state,
             games,
+            game_detail,
             show_controller_glyphs,
             colors,
             on_action,
@@ -179,6 +184,7 @@ pub fn render_deck_mode(
                 div().flex_1().overflow_hidden().child(render_library_page(
                     state,
                     games,
+                    game_detail,
                     show_controller_glyphs,
                     colors,
                     on_action,
@@ -216,7 +222,9 @@ pub fn render_deck_mode(
         DeckPage::Downloads => 5,
     };
 
-    let needs_back_clearance = state.can_go_back && !matches!(state.page, DeckPage::GameDetail(_));
+    let can_show_back =
+        state.can_go_back && !matches!(state.page, DeckPage::Home | DeckPage::Library);
+    let needs_back_clearance = can_show_back && !matches!(state.page, DeckPage::GameDetail(_));
     let page_anim_ms = if settings.reduce_motion { 0 } else { 180 };
     let page_slide_px = if settings.reduce_motion { 0.0 } else { 12.0 };
 
@@ -257,7 +265,7 @@ pub fn render_deck_mode(
         .child(content_area)
         .child(hints_bar);
 
-    if state.can_go_back && !state.steam_menu_open && !state.quick_access_open {
+    if can_show_back && !state.steam_menu_open && !state.quick_access_open {
         let on_back = on_action.clone();
         root = root.child(
             div()
@@ -694,12 +702,14 @@ fn render_deck_news_card(title: &str, summary: &str, date: &str, colors: &ThemeC
 fn render_library_page(
     state: &DeckModeState,
     games: &[GameItem],
+    game_detail: &GameDetailState,
     show_controller_glyphs: bool,
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
     let on_l1 = on_action.clone();
     let on_r1 = on_action.clone();
+    let on_layout = on_action.clone();
 
     let mut tab_strip = div()
         .flex()
@@ -795,6 +805,107 @@ fn render_library_page(
                     colors.text_primary,
                 )),
         );
+    }
+
+    tab_strip = tab_strip.child(
+        div()
+            .id("deck-lib-layout-toggle")
+            .ml(px(12.0))
+            .px(px(12.0))
+            .py(px(6.0))
+            .rounded(px(999.0))
+            .bg(rgb(if state.vertical_library {
+                colors.accent
+            } else {
+                colors.bg_surface_alt
+            }))
+            .cursor_pointer()
+            .hover(|s| {
+                s.bg(rgb(if state.vertical_library {
+                    colors.accent
+                } else {
+                    colors.bg_elevated
+                }))
+            })
+            .on_click(move |_ev, win, cx| {
+                on_layout(UiAction::ToggleLibraryLayout, win, cx);
+            })
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(icon_svg(
+                IconId::Library,
+                13.0,
+                if state.vertical_library {
+                    colors.bg_window
+                } else {
+                    colors.text_secondary
+                },
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(if state.vertical_library {
+                        colors.bg_window
+                    } else {
+                        colors.text_primary
+                    }))
+                    .child(if state.vertical_library {
+                        "Vertical"
+                    } else {
+                        "Grid"
+                    }),
+            ),
+    );
+
+    if state.vertical_library {
+        let filter = match state.active_tab {
+            DeckTab::Installed => LibraryFilter::Installed,
+            DeckTab::Favorites => LibraryFilter::Favorites,
+            _ => LibraryFilter::All,
+        };
+        let selected_app_id = state
+            .selected_app_id
+            .or_else(|| games.first().map(|g| g.app_id));
+        let lib_state = LibraryState {
+            games: games.to_vec(),
+            search_query: String::new(),
+            filter,
+            selected_app_id,
+        };
+        let detail_or_home = if let Some(game) =
+            selected_app_id.and_then(|id| lib_state.games.iter().find(|g| g.app_id == id))
+        {
+            render_game_detail(game, game_detail, colors, on_action).into_any_element()
+        } else {
+            render_library_home(&lib_state, colors, on_action).into_any_element()
+        };
+
+        return div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(tab_strip)
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .child(render_library_sidebar(&lib_state, colors, on_action))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .overflow_hidden()
+                            .flex()
+                            .child(detail_or_home),
+                    ),
+            );
     }
 
     let mut grid = div()
