@@ -1,7 +1,9 @@
 //! Split Friends list and chat pane view.
 
+use crate::actions::{OnAction, UiAction};
+use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
-use gpui::{div, prelude::*, px, rgb, Div};
+use gpui::{div, prelude::*, px, rgb, Div, SharedString};
 
 /// Presence status for a friend entry.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -20,6 +22,14 @@ impl FriendStatus {
             Self::Offline => "Offline".to_string(),
         }
     }
+
+    fn border_color(&self, colors: &ThemeColors) -> u32 {
+        match self {
+            Self::Online => colors.status_online,
+            Self::InGame(_) => colors.status_ingame,
+            Self::Offline => colors.text_muted,
+        }
+    }
 }
 
 /// A single friend row in the friends list.
@@ -35,6 +45,7 @@ pub struct FriendsViewState {
     pub friends: Vec<FriendEntry>,
     pub selected_idx: usize,
     pub draft_message: String,
+    pub messages: Vec<(String, String)>,
 }
 
 impl FriendsViewState {
@@ -57,12 +68,26 @@ impl FriendsViewState {
             ],
             selected_idx: 0,
             draft_message: String::new(),
+            messages: vec![
+                (
+                    "Friend 1".to_string(),
+                    "Ready for a match in Counter-Strike 2?".to_string(),
+                ),
+                (
+                    "dasher".to_string(),
+                    "Launching now, give me two minutes.".to_string(),
+                ),
+            ],
         }
     }
 }
 
 /// Renders the split friends list and chat pane.
-pub fn render_friends_view(state: &FriendsViewState, colors: &ThemeColors) -> Div {
+pub fn render_friends_view(
+    state: &FriendsViewState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
     let mut list_pane = div()
         .flex()
         .flex_col()
@@ -83,42 +108,75 @@ pub fn render_friends_view(state: &FriendsViewState, colors: &ThemeColors) -> Di
                 .child("Friends"),
         );
 
-    let mut rows = div().flex().flex_col().p(px(8.0)).gap(px(4.0));
+    let mut rows = div()
+        .id("friends-list-scroll")
+        .flex_1()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .p(px(8.0))
+        .gap(px(4.0));
+
     for (idx, friend) in state.friends.iter().enumerate() {
         let is_selected = idx == state.selected_idx;
-        let status_color = match friend.status {
-            FriendStatus::Online => colors.status_online,
-            FriendStatus::InGame(_) => colors.status_ingame,
-            FriendStatus::Offline => colors.text_muted,
-        };
+        let status_color = friend.status.border_color(colors);
+        let on_select = on_action.clone();
 
-        let mut row = div()
+        let row = div()
+            .id(("friend-row", idx))
             .flex()
-            .flex_col()
-            .gap(px(2.0))
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
             .px(px(10.0))
             .py(px(8.0))
-            .rounded(px(4.0));
-
-        if is_selected {
-            row = row.bg(rgb(colors.bg_elevated));
-        } else {
-            row = row.bg(rgb(colors.bg_surface));
-        }
-
-        row = row
+            .rounded(px(4.0))
+            .bg(rgb(if is_selected {
+                colors.bg_elevated
+            } else {
+                colors.bg_surface
+            }))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(colors.bg_elevated)))
+            .on_click(move |_ev, win, cx| {
+                on_select(UiAction::SelectFriend(idx), win, cx);
+            })
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(colors.text_primary))
-                    .child(friend.name.clone()),
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .rounded(px(4.0))
+                    .bg(rgb(colors.bg_elevated))
+                    .border_2()
+                    .border_color(rgb(status_color))
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon_svg(
+                        IconId::SteamAvatarDefault,
+                        28.0,
+                        colors.text_secondary,
+                    )),
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(status_color))
-                    .child(friend.status.label()),
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(colors.text_primary))
+                            .child(SharedString::from(friend.name.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(status_color))
+                            .child(SharedString::from(friend.status.label())),
+                    ),
             );
 
         rows = rows.child(row);
@@ -132,12 +190,90 @@ pub fn render_friends_view(state: &FriendsViewState, colors: &ThemeColors) -> Di
     let chat_header_status = selected_friend
         .map(|f| f.status.label())
         .unwrap_or_default();
+    let chat_header_color = selected_friend
+        .map(|f| f.status.border_color(colors))
+        .unwrap_or(colors.text_muted);
 
     let draft_display = if state.draft_message.is_empty() {
         "Type a message...".to_string()
     } else {
         state.draft_message.clone()
     };
+
+    let mut message_list = div()
+        .id("friends-chat-messages")
+        .flex_1()
+        .overflow_y_scroll()
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0));
+
+    if state.messages.is_empty() {
+        message_list = message_list.child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_muted))
+                .child("No messages yet."),
+        );
+    } else {
+        for (sender, body) in &state.messages {
+            let sender_color = if sender == "dasher" {
+                colors.accent
+            } else {
+                chat_header_color
+            };
+            message_list = message_list.child(
+                div()
+                    .p(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(colors.bg_surface))
+                    .border_1()
+                    .border_color(rgb(colors.bg_surface_alt))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(sender_color))
+                            .child(SharedString::from(sender.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(colors.text_primary))
+                            .child(SharedString::from(body.clone())),
+                    ),
+            );
+        }
+    }
+
+    let on_send = on_action.clone();
+    let send_btn = div()
+        .id("friends-send-btn")
+        .px(px(14.0))
+        .py(px(8.0))
+        .rounded(px(4.0))
+        .bg(rgb(colors.accent))
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .on_click(move |_ev, win, cx| {
+            on_send(UiAction::SendQuickMessage("Hello!".into()), win, cx);
+        })
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(icon_svg(IconId::SendFilled, 14.0, colors.bg_window))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.bg_window))
+                .child("Send"),
+        );
 
     let chat_pane = div()
         .flex()
@@ -157,26 +293,44 @@ pub fn render_friends_view(state: &FriendsViewState, colors: &ThemeColors) -> Di
                 .border_color(rgb(colors.bg_elevated))
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(colors.text_primary))
-                        .child(chat_header_title),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded(px(4.0))
+                                .bg(rgb(colors.bg_elevated))
+                                .border_2()
+                                .border_color(rgb(chat_header_color))
+                                .overflow_hidden()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon_svg(
+                                    IconId::SteamAvatarDefault,
+                                    24.0,
+                                    colors.text_secondary,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child(SharedString::from(chat_header_title)),
+                        ),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(colors.text_secondary))
-                        .child(chat_header_status),
+                        .text_color(rgb(chat_header_color))
+                        .child(SharedString::from(chat_header_status)),
                 ),
         )
-        .child(
-            div()
-                .flex_1()
-                .p(px(16.0))
-                .text_xs()
-                .text_color(rgb(colors.text_muted))
-                .child("No messages yet."),
-        )
+        .child(message_list)
         .child(
             div()
                 .flex()
@@ -195,19 +349,9 @@ pub fn render_friends_view(state: &FriendsViewState, colors: &ThemeColors) -> Di
                         .bg(rgb(colors.bg_input))
                         .text_sm()
                         .text_color(rgb(colors.text_secondary))
-                        .child(draft_display),
+                        .child(SharedString::from(draft_display)),
                 )
-                .child(
-                    div()
-                        .px(px(14.0))
-                        .py(px(8.0))
-                        .rounded(px(4.0))
-                        .bg(rgb(colors.accent))
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(colors.bg_window))
-                        .child("Send"),
-                ),
+                .child(send_btn),
         );
 
     div()
@@ -216,4 +360,17 @@ pub fn render_friends_view(state: &FriendsViewState, colors: &ThemeColors) -> Di
         .bg(rgb(colors.bg_window))
         .child(list_pane)
         .child(chat_pane)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitized_demo_seeds_friends_and_messages() {
+        let state = FriendsViewState::sanitized_demo();
+        assert_eq!(state.friends.len(), 3);
+        assert_eq!(state.friends[0].name, "Friend 1");
+        assert_eq!(state.messages.len(), 2);
+    }
 }

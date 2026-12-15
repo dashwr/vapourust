@@ -1,9 +1,11 @@
 //! Settings view with section sidebar and per-section content panels.
 
+use crate::actions::{OnAction, UiAction};
 use crate::components::{
-    bento_tile, btn_secondary, continuous_slider, drive_pill, segmented_bar, segmented_control,
-    toggle_switch,
+    btn_secondary, continuous_slider, drive_pill, segmented_bar, toggle_switch,
 };
+use crate::icons::{icon_svg, IconId};
+use crate::menus::MenuAction;
 use crate::theme::{ThemeColors, ThemeId};
 use gpui::{div, prelude::*, px, rgb, Div, SharedString};
 
@@ -110,7 +112,33 @@ impl Default for SettingsState {
 }
 
 /// Renders the full Settings view with a left section sidebar and right content panel.
-pub fn render_settings(state: &SettingsState, colors: &ThemeColors) -> Div {
+pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
+    let on_close = on_action.clone();
+    let close_btn = div()
+        .id("settings-close")
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(4.0))
+        .bg(rgb(colors.bg_surface))
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            on_close(UiAction::CloseSettings, win, cx);
+        })
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .child(icon_svg(IconId::X, 12.0, colors.text_secondary))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .child("Close"),
+        );
+
     let mut sidebar = div()
         .w(px(220.0))
         .h_full()
@@ -123,12 +151,20 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors) -> Div {
         .gap(px(4.0))
         .child(
             div()
-                .px(px(12.0))
-                .py(px(8.0))
-                .text_xs()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(colors.text_muted))
-                .child("SETTINGS"),
+                .px(px(8.0))
+                .py(px(6.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(colors.text_muted))
+                        .child("SETTINGS"),
+                )
+                .child(close_btn),
         );
 
     for (idx, section) in SettingsSection::ALL.iter().enumerate() {
@@ -143,6 +179,8 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors) -> Div {
         } else {
             colors.text_secondary
         };
+        let sec = *section;
+        let on_sec = on_action.clone();
 
         let item = div()
             .id(("settings-nav", idx))
@@ -159,16 +197,19 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors) -> Div {
             .text_color(rgb(text_col))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(colors.bg_surface)))
+            .on_click(move |_ev, win, cx| {
+                on_sec(UiAction::SetSettingsSection(sec), win, cx);
+            })
             .child(section.label());
 
         sidebar = sidebar.child(item);
     }
 
     let content = match state.active_section {
-        SettingsSection::Account => render_account(colors),
-        SettingsSection::FriendsAndChat => render_friends_and_chat(state, colors),
-        SettingsSection::Security => render_security(colors),
-        SettingsSection::Interface => render_interface(state, colors),
+        SettingsSection::Account => render_account(colors, on_action),
+        SettingsSection::FriendsAndChat => render_friends_and_chat(state, colors, on_action),
+        SettingsSection::Security => render_security(colors, on_action),
+        SettingsSection::Interface => render_interface(state, colors, on_action),
         SettingsSection::Library => render_placeholder(
             "Library",
             "Configure library display density, low-bandwidth mode, and community content.",
@@ -179,9 +220,9 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors) -> Div {
             "Manage download region, bandwidth limits, and shader pre-caching.",
             colors,
         ),
-        SettingsSection::Storage => render_storage(state, colors),
-        SettingsSection::InGame => render_in_game(state, colors),
-        SettingsSection::Accessibility => render_accessibility(state, colors),
+        SettingsSection::Storage => render_storage(state, colors, on_action),
+        SettingsSection::InGame => render_in_game(state, colors, on_action),
+        SettingsSection::Accessibility => render_accessibility(state, colors, on_action),
         SettingsSection::Controller => render_placeholder(
             "Controller",
             "Configure Steam Input, rumble preferences, and desktop layouts.",
@@ -196,7 +237,15 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors) -> Div {
         .flex()
         .flex_row()
         .child(sidebar)
-        .child(div().flex_1().h_full().p(px(24.0)).child(content))
+        .child(
+            div()
+                .id("settings-content-scroll")
+                .flex_1()
+                .h_full()
+                .overflow_y_scroll()
+                .p(px(24.0))
+                .child(content),
+        )
 }
 
 fn section_header(title: &'static str, colors: &ThemeColors) -> Div {
@@ -235,7 +284,51 @@ fn info_row(label: &'static str, value: &'static str, colors: &ThemeColors) -> D
         )
 }
 
-fn render_account(colors: &ThemeColors) -> Div {
+fn account_bento_tile(
+    id: &'static str,
+    icon: IconId,
+    title: &'static str,
+    subtitle: &'static str,
+    action: MenuAction,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let on_click = on_action.clone();
+    div()
+        .id(id)
+        .p(px(16.0))
+        .rounded(px(8.0))
+        .bg(rgb(colors.bg_surface))
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            on_click(UiAction::ExecuteMenuAction(action.clone()), win, cx);
+        })
+        .child(icon_svg(icon, 24.0, colors.accent))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.text_primary))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .child(subtitle),
+        )
+}
+
+fn render_account(colors: &ThemeColors, on_action: &OnAction) -> Div {
+    let on_profile = on_action.clone();
+
     div()
         .flex()
         .flex_col()
@@ -266,7 +359,16 @@ fn render_account(colors: &ThemeColors) -> Div {
                                 .rounded(px(6.0))
                                 .bg(rgb(colors.bg_elevated))
                                 .border_1()
-                                .border_color(rgb(colors.status_online)),
+                                .border_color(rgb(colors.status_online))
+                                .overflow_hidden()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon_svg(
+                                    IconId::SteamAvatarDefault,
+                                    44.0,
+                                    colors.text_secondary,
+                                )),
                         )
                         .child(
                             div()
@@ -288,11 +390,17 @@ fn render_account(colors: &ThemeColors) -> Div {
                                 ),
                         ),
                 )
-                .child(btn_secondary(
-                    "account-view-profile",
-                    "View Profile",
-                    colors,
-                )),
+                .child(
+                    btn_secondary("account-view-profile", "View Profile", colors).on_click(
+                        move |_ev, win, cx| {
+                            on_profile(
+                                UiAction::ExecuteMenuAction(MenuAction::OpenProfile),
+                                win,
+                                cx,
+                            );
+                        },
+                    ),
+                ),
         )
         // 3 horizontal bento tiles
         .child(
@@ -301,23 +409,32 @@ fn render_account(colors: &ThemeColors) -> Div {
                 .flex()
                 .flex_row()
                 .gap(px(12.0))
-                .child(div().flex_1().child(bento_tile(
+                .child(div().flex_1().child(account_bento_tile(
                     "bento-add-funds",
+                    IconId::CreditCard,
                     "Add Funds",
                     "Manage wallet balance",
+                    MenuAction::OpenStore,
                     colors,
+                    on_action,
                 )))
-                .child(div().flex_1().child(bento_tile(
+                .child(div().flex_1().child(account_bento_tile(
                     "bento-privacy",
+                    IconId::EyeOff,
                     "Privacy Settings",
                     "Profile and game visibility",
+                    MenuAction::OpenProfile,
                     colors,
+                    on_action,
                 )))
-                .child(div().flex_1().child(bento_tile(
+                .child(div().flex_1().child(account_bento_tile(
                     "bento-details",
+                    IconId::Pencil,
                     "Account Details",
                     "Licenses and purchase history",
+                    MenuAction::OpenProfile,
                     colors,
+                    on_action,
                 ))),
         )
         // Account metadata rows
@@ -332,12 +449,62 @@ fn render_account(colors: &ThemeColors) -> Div {
         )
 }
 
-fn render_friends_and_chat(state: &SettingsState, colors: &ThemeColors) -> Div {
+fn render_friends_and_chat(
+    state: &SettingsState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
     let preview_name = if state.append_nicknames {
         "Example Friend (Nickname)"
     } else {
         "Example Friend"
     };
+    let on_nicknames = on_action.clone();
+
+    let font_options = ["Small", "Default", "Large"];
+    let mut font_segments = div()
+        .id("chat-font-size")
+        .p(px(4.0))
+        .rounded(px(6.0))
+        .bg(rgb(colors.bg_input))
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .flex()
+        .flex_row()
+        .gap(px(4.0));
+
+    for (idx, option) in font_options.iter().enumerate() {
+        let is_selected = idx == state.chat_font_size_idx;
+        let on_seg = on_action.clone();
+        let segment = div()
+            .id(("chat-font-size-seg", idx))
+            .px(px(12.0))
+            .py(px(4.0))
+            .rounded(px(4.0))
+            .text_xs()
+            .font_weight(if is_selected {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::NORMAL
+            })
+            .bg(rgb(if is_selected {
+                colors.bg_elevated
+            } else {
+                colors.bg_input
+            }))
+            .text_color(rgb(if is_selected {
+                colors.text_primary
+            } else {
+                colors.text_secondary
+            }))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(colors.bg_surface)))
+            .on_click(move |_ev, win, cx| {
+                on_seg(UiAction::SetChatFontSize(idx), win, cx);
+            })
+            .child(SharedString::from((*option).to_string()));
+        font_segments = font_segments.child(segment);
+    }
 
     div()
         .flex()
@@ -366,11 +533,16 @@ fn render_friends_and_chat(state: &SettingsState, colors: &ThemeColors) -> Div {
                                 .text_color(rgb(colors.text_primary))
                                 .child("Append nicknames to friends' names"),
                         )
-                        .child(toggle_switch(
-                            "toggle-append-nicknames",
-                            state.append_nicknames,
-                            colors,
-                        )),
+                        .child(
+                            toggle_switch(
+                                "toggle-append-nicknames",
+                                state.append_nicknames,
+                                colors,
+                            )
+                            .on_click(move |_ev, win, cx| {
+                                on_nicknames(UiAction::ToggleAppendNicknames, win, cx);
+                            }),
+                        ),
                 )
                 // Inline preview
                 .child(
@@ -389,7 +561,16 @@ fn render_friends_and_chat(state: &SettingsState, colors: &ThemeColors) -> Div {
                                 .rounded(px(4.0))
                                 .bg(rgb(colors.bg_elevated))
                                 .border_1()
-                                .border_color(rgb(colors.status_online)),
+                                .border_color(rgb(colors.status_online))
+                                .overflow_hidden()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon_svg(
+                                    IconId::SteamAvatarDefault,
+                                    28.0,
+                                    colors.text_secondary,
+                                )),
                         )
                         .child(
                             div()
@@ -429,16 +610,14 @@ fn render_friends_and_chat(state: &SettingsState, colors: &ThemeColors) -> Div {
                         .text_color(rgb(colors.text_primary))
                         .child("Chat Font Size"),
                 )
-                .child(segmented_control(
-                    "chat-font-size",
-                    &["Small", "Default", "Large"],
-                    state.chat_font_size_idx,
-                    colors,
-                )),
+                .child(font_segments),
         )
 }
 
-fn render_security(colors: &ThemeColors) -> Div {
+fn render_security(colors: &ThemeColors, on_action: &OnAction) -> Div {
+    let on_backup = on_action.clone();
+    let on_deauth = on_action.clone();
+
     div()
         .flex()
         .flex_col()
@@ -463,17 +642,16 @@ fn render_security(colors: &ThemeColors) -> Div {
                         .gap(px(12.0))
                         .child(
                             div()
-                                .w(px(28.0))
-                                .h(px(28.0))
+                                .w(px(36.0))
+                                .h(px(36.0))
                                 .rounded(px(6.0))
-                                .bg(rgb(colors.play_green))
+                                .bg(rgb(colors.bg_elevated))
+                                .border_1()
+                                .border_color(rgb(colors.play_green))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(rgb(colors.bg_window))
-                                .child("SG"),
+                                .child(icon_svg(IconId::ShieldCheck, 20.0, colors.play_green)),
                         )
                         .child(
                             div()
@@ -501,20 +679,22 @@ fn render_security(colors: &ThemeColors) -> Div {
                 .flex()
                 .flex_row()
                 .gap(px(12.0))
-                .child(btn_secondary(
-                    "security-backup-codes",
-                    "Backup Steam Guard Codes",
-                    colors,
-                ))
-                .child(btn_secondary(
-                    "security-deauthorize",
-                    "Deauthorize All Devices",
-                    colors,
-                )),
+                .child(
+                    btn_secondary("security-backup-codes", "Backup Steam Guard Codes", colors)
+                        .on_click(move |_ev, win, cx| {
+                            on_backup(UiAction::ExecuteMenuAction(MenuAction::OpenHelp), win, cx);
+                        }),
+                )
+                .child(
+                    btn_secondary("security-deauthorize", "Deauthorize All Devices", colors)
+                        .on_click(move |_ev, win, cx| {
+                            on_deauth(UiAction::OpenLogin, win, cx);
+                        }),
+                ),
         )
 }
 
-fn render_interface(state: &SettingsState, colors: &ThemeColors) -> Div {
+fn render_interface(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
     let themes = [
         (
             ThemeId::CosmicDark,
@@ -537,6 +717,8 @@ fn render_interface(state: &SettingsState, colors: &ThemeColors) -> Div {
         } else {
             colors.bg_surface_alt
         };
+        let theme_id = id.clone();
+        let on_theme = on_action.clone();
 
         let card = div()
             .id(("theme-swatch", idx))
@@ -550,6 +732,10 @@ fn render_interface(state: &SettingsState, colors: &ThemeColors) -> Div {
             .flex_col()
             .gap(px(10.0))
             .cursor_pointer()
+            .hover(|s| s.bg(rgb(colors.bg_elevated)))
+            .on_click(move |_ev, win, cx| {
+                on_theme(UiAction::SetTheme(theme_id.clone()), win, cx);
+            })
             .child(
                 div()
                     .w_full()
@@ -596,7 +782,7 @@ fn render_interface(state: &SettingsState, colors: &ThemeColors) -> Div {
         .child(row)
 }
 
-fn render_in_game(state: &SettingsState, colors: &ThemeColors) -> Div {
+fn render_in_game(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
     let corners = ["Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"];
 
     let mut grid = div()
@@ -616,16 +802,40 @@ fn render_in_game(state: &SettingsState, colors: &ThemeColors) -> Div {
         .flex()
         .flex_row()
         .justify_between()
-        .child(fps_corner_btn(0, corners[0], state.fps_corner == 0, colors))
-        .child(fps_corner_btn(1, corners[1], state.fps_corner == 1, colors));
+        .child(fps_corner_btn(
+            0,
+            corners[0],
+            state.fps_corner == 0,
+            colors,
+            on_action,
+        ))
+        .child(fps_corner_btn(
+            1,
+            corners[1],
+            state.fps_corner == 1,
+            colors,
+            on_action,
+        ));
 
     let bottom_row = div()
         .w_full()
         .flex()
         .flex_row()
         .justify_between()
-        .child(fps_corner_btn(2, corners[2], state.fps_corner == 2, colors))
-        .child(fps_corner_btn(3, corners[3], state.fps_corner == 3, colors));
+        .child(fps_corner_btn(
+            2,
+            corners[2],
+            state.fps_corner == 2,
+            colors,
+            on_action,
+        ))
+        .child(fps_corner_btn(
+            3,
+            corners[3],
+            state.fps_corner == 3,
+            colors,
+            on_action,
+        ));
 
     grid = grid.child(top_row).child(bottom_row);
 
@@ -660,6 +870,7 @@ fn fps_corner_btn(
     label: &'static str,
     selected: bool,
     colors: &ThemeColors,
+    on_action: &OnAction,
 ) -> gpui::Stateful<Div> {
     let bg_col = if selected {
         colors.accent
@@ -671,6 +882,7 @@ fn fps_corner_btn(
     } else {
         colors.text_secondary
     };
+    let on_corner = on_action.clone();
 
     div()
         .id(("fps-corner", idx))
@@ -682,19 +894,29 @@ fn fps_corner_btn(
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(text_col))
         .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .on_click(move |_ev, win, cx| {
+            on_corner(UiAction::SetFpsCorner(idx), win, cx);
+        })
         .child(label)
 }
 
-fn render_storage(state: &SettingsState, colors: &ThemeColors) -> Div {
+fn render_storage(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
     let mut pills = div().flex().flex_row().flex_wrap().gap(px(8.0));
     for (idx, drive) in state.drives.iter().enumerate() {
-        pills = pills.child(drive_pill(
-            ("drive-pill", idx),
-            SharedString::from(drive.label.clone()),
-            SharedString::from(drive.used_label.clone()),
-            idx == state.selected_drive,
-            colors,
-        ));
+        let on_drive = on_action.clone();
+        pills = pills.child(
+            drive_pill(
+                ("drive-pill", idx),
+                SharedString::from(drive.label.clone()),
+                SharedString::from(drive.used_label.clone()),
+                idx == state.selected_drive,
+                colors,
+            )
+            .on_click(move |_ev, win, cx| {
+                on_drive(UiAction::SelectDrive(idx), win, cx);
+            }),
+        );
     }
 
     let selected = state.drives.get(state.selected_drive);
@@ -738,7 +960,17 @@ fn render_storage(state: &SettingsState, colors: &ThemeColors) -> Div {
         )
 }
 
-fn render_accessibility(state: &SettingsState, colors: &ThemeColors) -> Div {
+fn render_accessibility(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
+    let dec_scale = (state.ui_scale_0_to_1 - 0.1).clamp(0.0, 1.0);
+    let inc_scale = (state.ui_scale_0_to_1 + 0.1).clamp(0.0, 1.0);
+    let scale_pct = (80.0 + state.ui_scale_0_to_1 * 40.0).round() as u32;
+
+    let on_dec = on_action.clone();
+    let on_reset = on_action.clone();
+    let on_inc = on_action.clone();
+    let on_hc = on_action.clone();
+    let on_rm = on_action.clone();
+
     div()
         .flex()
         .flex_col()
@@ -756,19 +988,55 @@ fn render_accessibility(state: &SettingsState, colors: &ThemeColors) -> Div {
                 .gap(px(12.0))
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(colors.text_primary))
-                        .child("UI Scale"),
+                        .flex()
+                        .flex_row()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child("UI Scale"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child(SharedString::from(format!("{scale_pct}%"))),
+                        ),
                 )
-                .child(continuous_slider(
-                    "accessibility-ui-scale",
-                    state.ui_scale_0_to_1,
-                    0.5,
-                    "SMALLER TEXT",
-                    "LARGER TEXT",
-                    colors,
-                )),
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(btn_secondary("ui-scale-dec", "-", colors).on_click(
+                            move |_ev, win, cx| {
+                                on_dec(UiAction::SetUiScale(dec_scale), win, cx);
+                            },
+                        ))
+                        .child(div().flex_1().child(continuous_slider(
+                            "accessibility-ui-scale",
+                            state.ui_scale_0_to_1,
+                            0.5,
+                            "SMALLER TEXT",
+                            "LARGER TEXT",
+                            colors,
+                        )))
+                        .child(btn_secondary("ui-scale-inc", "+", colors).on_click(
+                            move |_ev, win, cx| {
+                                on_inc(UiAction::SetUiScale(inc_scale), win, cx);
+                            },
+                        ))
+                        .child(btn_secondary("ui-scale-reset", "Reset", colors).on_click(
+                            move |_ev, win, cx| {
+                                on_reset(UiAction::SetUiScale(0.5), win, cx);
+                            },
+                        )),
+                ),
         )
         .child(
             div()
@@ -792,11 +1060,12 @@ fn render_accessibility(state: &SettingsState, colors: &ThemeColors) -> Div {
                                 .text_color(rgb(colors.text_primary))
                                 .child("High Contrast Mode"),
                         )
-                        .child(toggle_switch(
-                            "toggle-high-contrast",
-                            state.high_contrast,
-                            colors,
-                        )),
+                        .child(
+                            toggle_switch("toggle-high-contrast", state.high_contrast, colors)
+                                .on_click(move |_ev, win, cx| {
+                                    on_hc(UiAction::ToggleHighContrast, win, cx);
+                                }),
+                        ),
                 )
                 .child(
                     div()
@@ -810,11 +1079,12 @@ fn render_accessibility(state: &SettingsState, colors: &ThemeColors) -> Div {
                                 .text_color(rgb(colors.text_primary))
                                 .child("Reduce Motion"),
                         )
-                        .child(toggle_switch(
-                            "toggle-reduce-motion",
-                            state.reduce_motion,
-                            colors,
-                        )),
+                        .child(
+                            toggle_switch("toggle-reduce-motion", state.reduce_motion, colors)
+                                .on_click(move |_ev, win, cx| {
+                                    on_rm(UiAction::ToggleReduceMotion, win, cx);
+                                }),
+                        ),
                 ),
         )
 }
