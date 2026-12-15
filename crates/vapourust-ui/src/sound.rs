@@ -1,7 +1,7 @@
 //! Lightweight procedural UI sound effects (Steam Deck style ticks & chimes).
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 
 /// UI sound effect triggers.
@@ -141,18 +141,36 @@ impl SoundPlayer {
             std::thread::Builder::new()
                 .name("vapourust-ui-audio".to_string())
                 .spawn(move || {
+                    let mut active_children: Vec<Child> = Vec::new();
                     while let Ok(sound) = rx.recv() {
                         // Drain queued sounds so rapid clicks don't pile up
                         let mut latest = sound;
                         while let Ok(newer) = rx.try_recv() {
                             latest = newer;
                         }
+                        // Reap finished child processes to avoid zombies
+                        active_children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+                        // Cap concurrent overlapping sounds
+                        if active_children.len() >= 8 {
+                            if let Some(mut oldest) = active_children.drain(..1).next() {
+                                let _ = oldest.kill();
+                                let _ = oldest.wait();
+                            }
+                        }
                         let path = steam_sounds_dir
                             .as_ref()
                             .map(|s| s.join(latest.steam_deck_filename()))
                             .filter(|p| p.is_file())
                             .unwrap_or_else(|| dir.join(latest.filename()));
-                        let _ = Command::new(cmd).arg(&path).output();
+                        if let Ok(child) = Command::new(cmd)
+                            .arg(&path)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                        {
+                            active_children.push(child);
+                        }
                     }
                 })
                 .ok();
