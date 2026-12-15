@@ -1,6 +1,7 @@
 //! Entrypoint for the vapourust desktop client.
 
 mod config;
+mod webview_router;
 
 use config::{AppConfig, AppMode, AppPaths};
 use gpui::{
@@ -41,6 +42,7 @@ struct VapourustShell {
     show_login: bool,
     user_status: String,
     status_toast: Option<String>,
+    webview: webview_router::WebViewRouter,
 }
 
 impl VapourustShell {
@@ -74,6 +76,7 @@ impl VapourustShell {
             show_login: false,
             user_status: "Online".to_string(),
             status_toast: None,
+            webview: webview_router::WebViewRouter::default(),
         }
     }
 
@@ -99,6 +102,7 @@ impl VapourustShell {
                 self.show_settings = false;
                 self.show_login = false;
                 self.menus.close();
+                self.webview.open_for_nav(tab);
             }
             UiAction::ToggleMode => {
                 self.menus.close();
@@ -108,6 +112,7 @@ impl VapourustShell {
                 self.show_settings = true;
                 self.show_login = false;
                 self.menus.close();
+                self.webview.close();
             }
             UiAction::CloseSettings => {
                 self.show_settings = false;
@@ -119,6 +124,7 @@ impl VapourustShell {
                 self.show_login = true;
                 self.show_settings = false;
                 self.menus.close();
+                self.webview.close();
             }
             UiAction::CloseLogin => {
                 self.show_login = false;
@@ -580,15 +586,9 @@ impl Render for VapourustShell {
         } else if self.nav == NavTab::Store
             || self.nav == NavTab::Community
             || self.nav == NavTab::Profile
-            || self.nav == NavTab::Downloads
         {
-            let title = match self.nav {
-                NavTab::Store => "Steam Store (WebView in Stage 04)",
-                NavTab::Community => "Steam Community (WebView in Stage 04)",
-                NavTab::Profile => "dasher Profile (WebView in Stage 04)",
-                NavTab::Downloads => "Downloads Queue (Idle)",
-                _ => "",
-            };
+            webview_router::render_webview_panel(&self.webview, self.nav, c, &on_action)
+        } else if self.nav == NavTab::Downloads {
             div()
                 .flex_1()
                 .h_full()
@@ -600,7 +600,7 @@ impl Render for VapourustShell {
                     div()
                         .text_lg()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child(SharedString::from(title)),
+                        .child("Downloads Queue (Idle)"),
                 )
                 .child(
                     div()
