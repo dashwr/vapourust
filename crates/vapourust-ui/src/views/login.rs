@@ -31,6 +31,7 @@ pub fn render_login_view(
     on_action: &OnAction,
 ) -> Div {
     let on_local_session = on_action.clone();
+    let on_web_login = on_action.clone();
     let mut card = div()
         .flex()
         .flex_col()
@@ -281,6 +282,31 @@ pub fn render_login_view(
                 ))),
         );
     }
+
+    card = card.child(
+        div()
+            .id("login-steam-community-web")
+            .w_full()
+            .py(px(9.0))
+            .px(px(12.0))
+            .rounded(px(6.0))
+            .bg(rgb(colors.bg_elevated))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(colors.text_primary))
+            .cursor_pointer()
+            .on_click(move |_, w, app| {
+                on_web_login(
+                    UiAction::OpenExternalWeb("https://steamcommunity.com/login/home/".to_string()),
+                    w,
+                    app,
+                );
+            })
+            .child("Sign In via Steam Community (Chromium)"),
+    );
 
     div()
         .flex()

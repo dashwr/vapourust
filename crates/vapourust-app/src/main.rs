@@ -72,6 +72,20 @@ impl VapourustShell {
             .as_ref()
             .map(steam_local::library::LocalLibraryIndex::scan);
         let detected_account = detect_local_steam_account(steam_root.as_deref());
+        let saved_account = load_session_marker(&paths.config_dir);
+        let initial_user_status = if saved_account.is_some() {
+            "Online".to_string()
+        } else {
+            "Offline".to_string()
+        };
+        let initial_login_status = saved_account
+            .as_ref()
+            .map(|a| format!("Signed in as {a}"))
+            .unwrap_or_default();
+        let initial_username = saved_account
+            .clone()
+            .or_else(|| detected_account.clone())
+            .unwrap_or_default();
         let mut library = load_local_library_or_demo(install.as_ref(), steam_root.as_deref());
         if library.selected_app_id.is_none() {
             library.selected_app_id = library.games.first().map(|g| g.app_id);
@@ -99,13 +113,15 @@ impl VapourustShell {
             roster: FriendsRoster::sanitized_demo(),
             chat: ChatEngine::sanitized_demo(),
             login: LoginViewState {
+                username: initial_username,
+                status_text: initial_login_status,
                 detected_steam_account: detected_account,
                 ..LoginViewState::default()
             },
             menus: MenuState::default(),
             show_settings: false,
             show_login: false,
-            user_status: "Online".to_string(),
+            user_status: initial_user_status,
             status_toast: None,
             notice: None,
             controller_connected: has_connected_controller(),
@@ -859,12 +875,30 @@ impl VapourustShell {
             }
             UiAction::TriggerDemoQr => {
                 self.sound.play(UiSound::Confirm);
-                self.login.qr_modules = Some(demo_qr_matrix());
-                self.login.status_text = "Demo QR refreshed (offline mode).".to_string();
+                self.login.qr_modules = steam_net::auth_qr::QrMatrix::from_url(
+                    "https://steamcommunity.com/login/home/",
+                )
+                .ok()
+                .map(|m| (m.width, m.modules))
+                .or_else(|| Some(demo_qr_matrix()));
+                self.login.status_text =
+                    "Scan with Steam Mobile App or sign in via Chromium.".to_string();
             }
             UiAction::SubmitDemoLogin => {
                 self.sound.play(UiSound::Confirm);
-                self.login.status_text = "Signed in as dasher (offline demo session).".to_string();
+                let account = if self.login.username.trim().is_empty() {
+                    self.login
+                        .detected_steam_account
+                        .clone()
+                        .unwrap_or_else(|| "dasher".to_string())
+                } else {
+                    self.login.username.trim().to_string()
+                };
+                self.user_status = "Online".to_string();
+                self.show_login = false;
+                self.login.status_text = format!("Signed in as {account}");
+                persist_session_marker(&self.paths.config_dir, &account);
+                self.status_toast = Some(format!("Signed in as {account}"));
             }
         }
         cx.notify();
@@ -987,6 +1021,30 @@ impl Render for VapourustShell {
             deck_root = deck_root.child(menu_overlay);
         }
 
+        if self.show_login {
+            let on_close = on_action.clone();
+            deck_root = deck_root.child(
+                div()
+                    .id("deck-login-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui::rgba(0x00000099))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(move |_, w, cx| {
+                        on_close(UiAction::SetNav(NavTab::Library), w, cx);
+                    })
+                    .child(
+                        div()
+                            .id("deck-login-card-wrap")
+                            .on_click(|_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(render_login_view(&self.login, c, &on_action)),
+                    ),
+            );
+        }
         if let Some((title, reason)) = &self.notice {
             deck_root = deck_root.child(render_notice_modal(title, reason, c, &on_action));
         }
@@ -1322,6 +1380,30 @@ impl VapourustShell {
             root = root.child(menu_overlay);
         }
 
+        if self.show_login {
+            let on_close = on_action.clone();
+            root = root.child(
+                div()
+                    .id("desktop-login-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui::rgba(0x00000099))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(move |_, w, cx| {
+                        on_close(UiAction::SetNav(NavTab::Library), w, cx);
+                    })
+                    .child(
+                        div()
+                            .id("desktop-login-card-wrap")
+                            .on_click(|_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(render_login_view(&self.login, c, &on_action)),
+                    ),
+            );
+        }
         if let Some((title, reason)) = &self.notice {
             root = root.child(render_notice_modal(title, reason, c, &on_action));
         }
@@ -1568,4 +1650,17 @@ fn persist_session_marker(config_dir: &std::path::Path, account: &str) {
         config_dir.join("session.toml"),
         format!("account = \"{}\"\n", account.replace('"', "\\\"")),
     );
+}
+
+fn load_session_marker(config_dir: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(config_dir.join("session.toml")).ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("account = ") {
+            let trimmed = rest.trim().trim_matches('"').replace("\\\"", "\"");
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
 }
