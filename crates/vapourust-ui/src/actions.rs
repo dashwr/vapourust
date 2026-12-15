@@ -96,6 +96,9 @@ pub enum UiAction {
     ToggleReviewModal(bool),
     ToggleAchievementsModal(bool),
     LaunchGame(u32),
+    StopGame(u32),
+    VerifyGameFiles(u32),
+    ResolveCloudConflict { app_id: u32, use_cloud: bool },
 
     // Deck Mode
     SetDeckPage(DeckPage),

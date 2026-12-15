@@ -8,6 +8,7 @@ license.workspace = true
 vapourust-ui.workspace = true
 vapourust-webview.workspace = true
 steam-local.workspace = true
+steam-launch.workspace = true
 steam-net.workspace = true
 steam-social.workspace = true
 gpui.workspace = true
