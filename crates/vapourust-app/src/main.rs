@@ -29,7 +29,7 @@ use vapourust_ui::views::game_detail::{render_game_detail, GameDetailState};
 use vapourust_ui::views::library::{
     render_library_home, render_library_sidebar, GameItem, LibraryState,
 };
-use vapourust_ui::views::login::{render_login_view, LoginMode, LoginViewState};
+use vapourust_ui::views::login::{render_login_view, LoginMode, LoginStep, LoginViewState};
 use vapourust_ui::views::settings::{render_settings, SettingsSection, SettingsState};
 
 struct VapourustShell {
@@ -82,8 +82,7 @@ impl VapourustShell {
             .as_ref()
             .map(|a| format!("Signed in as {a}"))
             .unwrap_or_default();
-        let initial_show_login =
-            saved_account.is_none() && std::env::var("VAPOURUST_TEST_MODE").as_deref() != Ok("1");
+        let initial_show_login = false;
         let detected_steam_library = match (&steam_root, &local_index) {
             (Some(root), Some(idx)) => {
                 let game_count = idx
@@ -699,6 +698,10 @@ impl VapourustShell {
                 persist_session_marker(&self.paths.config_dir, &account);
                 self.status_toast = Some(format!("Signed in with local Steam session ({account})"));
             }
+            UiAction::LoginToggleRememberMe
+            | UiAction::LoginToggleHelp
+            | UiAction::LoginBackToSignIn
+            | UiAction::LoginConfirmLibrary => {}
             UiAction::LoginSignOut => {
                 self.sound.play(UiSound::Nav);
                 let _ = std::fs::remove_file(self.paths.config_dir.join("session.toml"));
@@ -1505,6 +1508,208 @@ impl Render for WebWindow {
     }
 }
 
+struct LoginWindow {
+    paths: AppPaths,
+    config: AppConfig,
+    colors: vapourust_ui::theme::ThemeColors,
+    login: LoginViewState,
+    sound: SoundPlayer,
+}
+
+impl LoginWindow {
+    fn new(paths: AppPaths, config: AppConfig) -> Self {
+        let colors = theme_from_id(&config.theme_id).colors;
+        let install = discover_steam_install(config.steam_path.as_deref());
+        let steam_root = install.as_ref().map(|i| i.root.clone());
+        let local_index = install
+            .as_ref()
+            .map(steam_local::library::LocalLibraryIndex::scan);
+        let detected_account = detect_local_steam_account(steam_root.as_deref());
+        let detected_steam_library = match (&steam_root, &local_index) {
+            (Some(root), Some(idx)) => {
+                let game_count = idx
+                    .games
+                    .iter()
+                    .filter(|g| !is_steam_tool(g.app_id, &g.name))
+                    .count();
+                Some(format!(
+                    "Steam library detected: {} ({game_count} games)",
+                    root.display()
+                ))
+            }
+            (Some(root), None) => Some(format!("Steam folder: {}", root.display())),
+            (None, _) => {
+                Some("No local Steam library found — set path in Settings -> Storage.".to_string())
+            }
+        };
+
+        let qr_modules =
+            steam_net::auth_qr::QrMatrix::from_url("https://s.team/q/1/vapourust-initial-qr")
+                .ok()
+                .map(|qr| (qr.width, qr.modules));
+
+        Self {
+            paths,
+            config,
+            colors,
+            login: LoginViewState {
+                step: LoginStep::SignIn,
+                username: detected_account.clone().unwrap_or_default(),
+                qr_modules,
+                detected_steam_account: detected_account,
+                detected_steam_library,
+                remember_me: true,
+                ..LoginViewState::default()
+            },
+            sound: SoundPlayer::with_steam_root(true, steam_root),
+        }
+    }
+
+    fn resize_for_state(&self, window: &mut Window) {
+        let (w, h) = match self.login.step {
+            LoginStep::SignIn => {
+                if self.login.show_help {
+                    (720.0, 540.0)
+                } else {
+                    (720.0, 460.0)
+                }
+            }
+            LoginStep::SteamGuard => (520.0, 380.0),
+            LoginStep::LibrarySetup => (560.0, 360.0),
+        };
+        window.resize(size(px(w), px(h)));
+    }
+
+    fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            UiAction::LoginToggleRememberMe => {
+                self.sound.play(UiSound::Confirm);
+                self.login.remember_me = !self.login.remember_me;
+                cx.notify();
+            }
+            UiAction::LoginToggleHelp => {
+                self.sound.play(UiSound::Confirm);
+                self.login.show_help = !self.login.show_help;
+                self.login.anim_seq = self.login.anim_seq.wrapping_add(1);
+                self.resize_for_state(window);
+                cx.notify();
+            }
+            UiAction::LoginBackToSignIn => {
+                self.sound.play(UiSound::Back);
+                self.login.step = LoginStep::SignIn;
+                self.resize_for_state(window);
+                cx.notify();
+            }
+            UiAction::TriggerDemoQr => {
+                self.sound.play(UiSound::Confirm);
+                let url = format!("https://s.team/q/1/vapourust-{}", self.login.anim_seq);
+                self.login.anim_seq = self.login.anim_seq.wrapping_add(1);
+                if let Ok(qr) = steam_net::auth_qr::QrMatrix::from_url(&url) {
+                    self.login.qr_modules = Some((qr.width, qr.modules));
+                }
+                cx.notify();
+            }
+            UiAction::SubmitDemoLogin => {
+                self.sound.play(UiSound::Confirm);
+                match self.login.step {
+                    LoginStep::SignIn => {
+                        self.login.step = LoginStep::SteamGuard;
+                        self.resize_for_state(window);
+                    }
+                    LoginStep::SteamGuard => {
+                        let account = if self.login.username.trim().is_empty() {
+                            self.login
+                                .detected_steam_account
+                                .clone()
+                                .unwrap_or_else(|| "dasher".to_string())
+                        } else {
+                            self.login.username.clone()
+                        };
+                        persist_session_marker(&self.paths.config_dir, &account);
+                        self.login.step = LoginStep::LibrarySetup;
+                        self.resize_for_state(window);
+                    }
+                    LoginStep::LibrarySetup => {}
+                }
+                cx.notify();
+            }
+            UiAction::LoginUseLocalSteamAccount => {
+                self.sound.play(UiSound::Confirm);
+                if let Some(account) = self.login.detected_steam_account.clone() {
+                    self.login.username = account.clone();
+                    persist_session_marker(&self.paths.config_dir, &account);
+                    self.login.step = LoginStep::LibrarySetup;
+                    self.resize_for_state(window);
+                }
+                cx.notify();
+            }
+            UiAction::OpenExternalWeb(url) => {
+                self.sound.play(UiSound::Confirm);
+                let profile_dir = self.paths.cache_dir.join("chromium-profile");
+                let _ = vapourust_webview::host::spawn_lightweight_browser(&url, &profile_dir);
+                cx.notify();
+            }
+            UiAction::LoginConfirmLibrary => {
+                self.sound.play(UiSound::Confirm);
+                let init_paths = self.paths.clone();
+                let init_cfg = self.config.clone();
+                let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+                cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_decorations: Some(gpui::WindowDecorations::Client),
+                        titlebar: Some(gpui::TitlebarOptions {
+                            title: Some("vapourust".into()),
+                            appears_transparent: true,
+                            ..Default::default()
+                        }),
+                        app_id: Some("vapourust".to_string()),
+                        ..Default::default()
+                    },
+                    move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
+                )
+                .detach();
+                window.remove_window();
+            }
+            UiAction::CloseLogin => {
+                window.remove_window();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Render for LoginWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let on_action: OnAction = Rc::new(move |action, window, app| {
+            entity.update(app, |this, cx| {
+                this.handle_action(action, window, cx);
+            });
+        });
+
+        div()
+            .size_full()
+            .font_family("Noto Sans")
+            .flex()
+            .flex_col()
+            .bg(rgb(self.colors.bg_window))
+            .text_color(rgb(self.colors.text_primary))
+            .child(render_window_titlebar(
+                "Sign in to Steam",
+                false,
+                &self.colors,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(render_login_view(&self.login, &self.colors, &on_action)),
+            )
+    }
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -1533,31 +1738,57 @@ fn main() {
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+            let has_session = load_session_marker(&paths.config_dir).is_some();
             let init_paths = paths.clone();
             let init_cfg = cfg.clone();
-            let opening = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_decorations: Some(gpui::WindowDecorations::Client),
-                    titlebar: Some(gpui::TitlebarOptions {
-                        title: Some("vapourust".into()),
-                        appears_transparent: true,
+            if has_session {
+                let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+                let opening = cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_decorations: Some(gpui::WindowDecorations::Client),
+                        titlebar: Some(gpui::TitlebarOptions {
+                            title: Some("vapourust".into()),
+                            appears_transparent: true,
+                            ..Default::default()
+                        }),
+                        app_id: Some("vapourust".to_string()),
                         ..Default::default()
-                    }),
-                    app_id: Some("vapourust".to_string()),
-                    ..Default::default()
-                },
-                move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
-            );
+                    },
+                    move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
+                );
+                cx.spawn(async move |cx| {
+                    if let Err(err) = opening.await {
+                        tracing::error!(error = ?err, "failed to open vapourust window");
+                        cx.update(|cx| cx.quit());
+                    }
+                })
+                .detach();
+            } else {
+                let bounds = Bounds::centered(None, size(px(720.0), px(460.0)), cx);
+                let opening = cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_decorations: Some(gpui::WindowDecorations::Client),
+                        titlebar: Some(gpui::TitlebarOptions {
+                            title: Some("Sign in to Steam".into()),
+                            appears_transparent: true,
+                            ..Default::default()
+                        }),
+                        app_id: Some("vapourust".to_string()),
+                        ..Default::default()
+                    },
+                    move |_, cx| cx.new(|_| LoginWindow::new(init_paths, init_cfg)),
+                );
+                cx.spawn(async move |cx| {
+                    if let Err(err) = opening.await {
+                        tracing::error!(error = ?err, "failed to open login window");
+                        cx.update(|cx| cx.quit());
+                    }
+                })
+                .detach();
+            }
             cx.activate(true);
-            cx.spawn(async move |cx| {
-                if let Err(err) = opening.await {
-                    tracing::error!(error = ?err, "failed to open vapourust window");
-                    cx.update(|cx| cx.quit());
-                }
-            })
-            .detach();
         });
 }
 
