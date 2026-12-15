@@ -136,6 +136,228 @@ impl QrAuthSession {
     }
 }
 
+/// Live Steam `BeginAuthSessionViaQR/v1` challenge payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveQrChallenge {
+    pub client_id: u64,
+    pub challenge_url: String,
+    pub request_id: String,
+    pub interval: f64,
+}
+
+/// Live Steam `PollAuthSessionStatus/v1` response payload.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LiveQrPoll {
+    pub new_challenge_url: Option<String>,
+    pub refresh_token: Option<String>,
+    pub account_name: Option<String>,
+}
+
+fn push_varint(buf: &mut Vec<u8>, mut v: u64) {
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            buf.push(byte);
+            break;
+        }
+        buf.push(byte | 0x80);
+    }
+}
+
+fn push_bytes_field(buf: &mut Vec<u8>, field_num: u32, data: &[u8]) {
+    push_varint(buf, ((field_num as u64) << 3) | 2);
+    push_varint(buf, data.len() as u64);
+    buf.extend_from_slice(data);
+}
+
+fn push_varint_field(buf: &mut Vec<u8>, field_num: u32, val: u64) {
+    push_varint(buf, (field_num as u64) << 3);
+    push_varint(buf, val);
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64[((n >> 18) & 63) as usize] as char);
+        out.push(B64[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            B64[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b == b'=' || b.is_ascii_whitespace() {
+            continue;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err(format!("invalid base64 byte: {b}")),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Encodes `CAuthentication_BeginAuthSessionViaQR_Request` as base64 protobuf.
+pub fn encode_begin_qr_request_b64(device_name: &str) -> String {
+    let mut msg = Vec::new();
+    push_bytes_field(&mut msg, 1, device_name.as_bytes());
+    push_varint_field(&mut msg, 2, 1); // EAuthTokenPlatformType::k_EAuthTokenPlatformType_SteamClient
+    b64_encode(&msg)
+}
+
+/// Encodes `CAuthentication_PollAuthSessionStatus_Request` as base64 protobuf.
+pub fn encode_poll_qr_request_b64(client_id: u64, request_id_b64: &str) -> Result<String, String> {
+    let req_id = b64_decode(request_id_b64)?;
+    let mut msg = Vec::new();
+    push_varint_field(&mut msg, 1, client_id);
+    push_bytes_field(&mut msg, 2, &req_id);
+    Ok(b64_encode(&msg))
+}
+
+/// Parses JSON from `IAuthenticationService/BeginAuthSessionViaQR/v1/`.
+pub fn parse_begin_qr_response(json_str: &str) -> Result<LiveQrChallenge, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(json_str).map_err(|e| format!("invalid JSON: {e}"))?;
+    let resp = v
+        .get("response")
+        .ok_or_else(|| "missing response object".to_owned())?;
+    let client_id = resp
+        .get("client_id")
+        .and_then(|c| c.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| resp.get("client_id").and_then(|c| c.as_u64()))
+        .ok_or_else(|| "missing client_id".to_owned())?;
+    let challenge_url = resp
+        .get("challenge_url")
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| "missing challenge_url".to_owned())?
+        .to_owned();
+    let request_id = resp
+        .get("request_id")
+        .and_then(|r| r.as_str())
+        .ok_or_else(|| "missing request_id".to_owned())?
+        .to_owned();
+    let interval = resp.get("interval").and_then(|i| i.as_f64()).unwrap_or(5.0);
+    Ok(LiveQrChallenge {
+        client_id,
+        challenge_url,
+        request_id,
+        interval,
+    })
+}
+
+/// Parses JSON from `IAuthenticationService/PollAuthSessionStatus/v1/`.
+pub fn parse_poll_qr_response(json_str: &str) -> Result<LiveQrPoll, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(json_str).map_err(|e| format!("invalid JSON: {e}"))?;
+    let resp = v
+        .get("response")
+        .ok_or_else(|| "missing response object".to_owned())?;
+    Ok(LiveQrPoll {
+        new_challenge_url: resp
+            .get("new_challenge_url")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+        refresh_token: resp
+            .get("refresh_token")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+        account_name: resp
+            .get("account_name")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+    })
+}
+
+/// Starts a live QR authentication session against Steam's `IAuthenticationService`.
+pub fn begin_qr_auth_session_live(device_name: &str) -> Result<LiveQrChallenge, String> {
+    let b64 = encode_begin_qr_request_b64(device_name);
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "10",
+            "-X",
+            "POST",
+            "https://api.steampowered.com/IAuthenticationService/BeginAuthSessionViaQR/v1/",
+            "--data-urlencode",
+            &format!("input_protobuf_encoded={b64}"),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run curl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "curl failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let body = String::from_utf8_lossy(&output.stdout);
+    parse_begin_qr_response(&body)
+}
+
+/// Polls Steam's `IAuthenticationService` for QR approval status.
+pub fn poll_qr_auth_session_live(
+    client_id: u64,
+    request_id_b64: &str,
+) -> Result<LiveQrPoll, String> {
+    let b64 = encode_poll_qr_request_b64(client_id, request_id_b64)?;
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "10",
+            "-X",
+            "POST",
+            "https://api.steampowered.com/IAuthenticationService/PollAuthSessionStatus/v1/",
+            "--data-urlencode",
+            &format!("input_protobuf_encoded={b64}"),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run curl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "curl failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let body = String::from_utf8_lossy(&output.stdout);
+    parse_poll_qr_response(&body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +435,26 @@ mod tests {
             .apply_poll(QrPollOutcome::Expired)
             .expect("expired poll should succeed");
         assert_eq!(session.state(), &QrAuthState::Expired);
+    }
+
+    #[test]
+    fn encodes_begin_qr_and_parses_steam_responses() {
+        let b64 = encode_begin_qr_request_b64("vapourust");
+        assert!(!b64.is_empty());
+
+        let begin_json = r#"{"response":{"client_id":"123456789","challenge_url":"https://s.team/q/1/987654","request_id":"AQIDBA==","interval":5.0}}"#;
+        let challenge = parse_begin_qr_response(begin_json).expect("begin response should parse");
+        assert_eq!(challenge.client_id, 123456789);
+        assert_eq!(challenge.challenge_url, "https://s.team/q/1/987654");
+        assert_eq!(challenge.request_id, "AQIDBA==");
+
+        let poll_b64 = encode_poll_qr_request_b64(challenge.client_id, &challenge.request_id)
+            .expect("poll request should encode");
+        assert!(!poll_b64.is_empty());
+
+        let poll_json = r#"{"response":{"account_name":"dasher","refresh_token":"tok123"}}"#;
+        let poll = parse_poll_qr_response(poll_json).expect("poll response should parse");
+        assert_eq!(poll.account_name.as_deref(), Some("dasher"));
+        assert_eq!(poll.refresh_token.as_deref(), Some("tok123"));
     }
 }
