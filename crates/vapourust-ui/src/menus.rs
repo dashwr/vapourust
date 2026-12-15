@@ -35,6 +35,7 @@ pub enum MenuAction {
     OpenAbout,
     LaunchGame(u32),
     BrowseLocalFiles(u32),
+    VerifyGameFiles(u32),
     UninstallGame(u32),
     AddToFavorites(u32),
     RemoveFromFavorites(u32),
@@ -197,6 +198,10 @@ impl MenuState {
                             MenuItem::action(
                                 "Browse local files",
                                 MenuAction::BrowseLocalFiles(id),
+                            ),
+                            MenuItem::action(
+                                "Verify integrity of game files",
+                                MenuAction::VerifyGameFiles(id),
                             ),
                             MenuItem::action("Uninstall", MenuAction::UninstallGame(id)),
                         ],
@@ -516,6 +521,10 @@ mod tests {
         );
         assert_eq!(
             manage.submenu[1].action,
+            Some(MenuAction::VerifyGameFiles(730))
+        );
+        assert_eq!(
+            manage.submenu[2].action,
             Some(MenuAction::UninstallGame(730))
         );
     }

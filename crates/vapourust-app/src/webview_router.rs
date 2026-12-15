@@ -62,6 +62,8 @@ pub fn render_webview_panel(
     };
 
     let on_back = on_action.clone();
+    let on_open_ext = on_action.clone();
+    let ext_url = url.to_string();
 
     div()
         .flex_1()
@@ -101,18 +103,43 @@ pub fn render_webview_panel(
                     )
                     .child(
                         div()
-                            .id("webview-return-library")
-                            .px(px(10.0))
-                            .py(px(4.0))
-                            .rounded(px(4.0))
-                            .bg(rgb(colors.bg_elevated))
-                            .text_xs()
-                            .text_color(rgb(colors.text_primary))
-                            .cursor_pointer()
-                            .on_click(move |_, w, app| {
-                                on_back(UiAction::SetNav(NavTab::Library), w, app);
-                            })
-                            .child("Return to Library (Unload WebView)"),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("webview-open-chromium")
+                                    .px(px(10.0))
+                                    .py(px(4.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(colors.accent))
+                                    .text_xs()
+                                    .text_color(rgb(colors.text_primary))
+                                    .cursor_pointer()
+                                    .on_click(move |_, w, app| {
+                                        on_open_ext(
+                                            UiAction::OpenExternalWeb(ext_url.clone()),
+                                            w,
+                                            app,
+                                        );
+                                    })
+                                    .child("Open in Chromium"),
+                            )
+                            .child(
+                                div()
+                                    .id("webview-return-library")
+                                    .px(px(10.0))
+                                    .py(px(4.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(colors.bg_elevated))
+                                    .text_xs()
+                                    .text_color(rgb(colors.text_primary))
+                                    .cursor_pointer()
+                                    .on_click(move |_, w, app| {
+                                        on_back(UiAction::SetNav(NavTab::Library), w, app);
+                                    })
+                                    .child("Return to Library (Unload WebView)"),
+                            ),
                     ),
             )
         })
