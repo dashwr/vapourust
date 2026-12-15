@@ -248,6 +248,14 @@ impl VapourustShell {
                     self.menus.open(menu_id, app_id);
                 }
             }
+            UiAction::OpenMenuAt(menu_id, app_id, x, y) => {
+                self.sound.play(UiSound::Nav);
+                if self.menus.is_open(menu_id) && self.menus.context_app_id == app_id {
+                    self.menus.close();
+                } else {
+                    self.menus.open_at(menu_id, app_id, x, y);
+                }
+            }
             UiAction::ToggleMenuSubmenu(idx) => {
                 self.sound.play(UiSound::Nav);
                 if self.menus.active_submenu == Some(idx) {

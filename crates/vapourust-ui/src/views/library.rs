@@ -352,10 +352,16 @@ fn render_sidebar_game_row(
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(colors.bg_surface)))
-                .on_click(move |_ev, win, cx| {
+                .on_click(move |ev, win, cx| {
                     cx.stop_propagation();
+                    let pos = ev.position();
                     on_menu(
-                        UiAction::OpenMenu(MenuId::GameContext, Some(app_id)),
+                        UiAction::OpenMenuAt(
+                            MenuId::GameContext,
+                            Some(app_id),
+                            f32::from(pos.x),
+                            f32::from(pos.y),
+                        ),
                         win,
                         cx,
                     );

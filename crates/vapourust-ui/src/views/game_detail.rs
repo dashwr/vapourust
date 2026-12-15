@@ -217,9 +217,15 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
         .border_color(rgb(colors.bg_elevated))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(colors.bg_elevated)))
-        .on_click(move |_ev, win, cx| {
+        .on_click(move |ev, win, cx| {
+            let pos = ev.position();
             on_settings(
-                UiAction::OpenMenu(MenuId::GameContext, Some(app_id)),
+                UiAction::OpenMenuAt(
+                    MenuId::GameContext,
+                    Some(app_id),
+                    f32::from(pos.x),
+                    f32::from(pos.y),
+                ),
                 win,
                 cx,
             );

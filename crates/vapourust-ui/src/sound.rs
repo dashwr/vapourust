@@ -42,16 +42,16 @@ impl UiSound {
     pub fn to_wav_bytes(self) -> Vec<u8> {
         let sample_rate: u32 = 22_050;
         let samples: Vec<i16> = match self {
-            Self::Nav => synth_tone(sample_rate, 680.0, 520.0, 26, 0.14),
+            Self::Nav => synth_tone(sample_rate, 680.0, 520.0, 26, 0.07),
             Self::Confirm => {
-                let mut a = synth_tone(sample_rate, 520.0, 660.0, 42, 0.16);
-                a.extend(synth_tone(sample_rate, 780.0, 880.0, 55, 0.15));
+                let mut a = synth_tone(sample_rate, 520.0, 660.0, 42, 0.08);
+                a.extend(synth_tone(sample_rate, 780.0, 880.0, 55, 0.07));
                 a
             }
-            Self::Back => synth_tone(sample_rate, 480.0, 320.0, 48, 0.15),
-            Self::DrawerOpen => synth_tone(sample_rate, 360.0, 540.0, 60, 0.13),
-            Self::DrawerClose => synth_tone(sample_rate, 500.0, 340.0, 52, 0.12),
-            Self::Notice => synth_tone(sample_rate, 600.0, 600.0, 65, 0.14),
+            Self::Back => synth_tone(sample_rate, 480.0, 320.0, 48, 0.07),
+            Self::DrawerOpen => synth_tone(sample_rate, 360.0, 540.0, 60, 0.06),
+            Self::DrawerClose => synth_tone(sample_rate, 500.0, 340.0, 52, 0.06),
+            Self::Notice => synth_tone(sample_rate, 600.0, 600.0, 65, 0.07),
         };
         encode_wav(sample_rate, &samples)
     }
@@ -162,7 +162,17 @@ impl SoundPlayer {
                             .map(|s| s.join(latest.steam_deck_filename()))
                             .filter(|p| p.is_file())
                             .unwrap_or_else(|| dir.join(latest.filename()));
-                        if let Ok(child) = Command::new(cmd)
+                        let mut command = Command::new(cmd);
+                        match cmd {
+                            "pw-play" => {
+                                command.args(["--volume", "0.35"]);
+                            }
+                            "paplay" => {
+                                command.arg("--volume=23000");
+                            }
+                            _ => {}
+                        }
+                        if let Ok(child) = command
                             .arg(&path)
                             .stdin(Stdio::null())
                             .stdout(Stdio::null())

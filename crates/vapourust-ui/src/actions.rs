@@ -79,6 +79,7 @@ pub enum UiAction {
     OpenLogin,
     CloseLogin,
     OpenMenu(MenuId, Option<u32>),
+    OpenMenuAt(MenuId, Option<u32>, f32, f32),
     ToggleMenuSubmenu(usize),
     CloseMenu,
     ExecuteMenuAction(MenuAction),

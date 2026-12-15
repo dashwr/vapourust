@@ -98,6 +98,7 @@ pub struct MenuState {
     pub active_menu: Option<MenuId>,
     pub active_submenu: Option<usize>,
     pub context_app_id: Option<u32>,
+    pub anchor: Option<(i32, i32)>,
 }
 
 impl MenuState {
@@ -109,12 +110,21 @@ impl MenuState {
         self.active_menu = Some(menu);
         self.active_submenu = None;
         self.context_app_id = app_id;
+        self.anchor = None;
+    }
+
+    pub fn open_at(&mut self, menu: MenuId, app_id: Option<u32>, x: f32, y: f32) {
+        self.active_menu = Some(menu);
+        self.active_submenu = None;
+        self.context_app_id = app_id;
+        self.anchor = Some((x.round() as i32, y.round() as i32));
     }
 
     pub fn close(&mut self) {
         self.active_menu = None;
         self.active_submenu = None;
         self.context_app_id = None;
+        self.anchor = None;
     }
 
     pub fn is_open(&self, menu: MenuId) -> bool {
@@ -311,20 +321,27 @@ pub fn render_menu_overlay(
         MenuId::Attachment => 8,
     };
 
-    let mut overlay = div()
-        .absolute()
-        .inset_0()
-        .child(backdrop)
-        .child(panel.with_animation(
-            ("menu-panel-open", menu_anim_id),
-            Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
-        ));
+    let mut overlay = div().absolute().inset_0().child(backdrop);
+
+    let animated_panel = panel.with_animation(
+        ("menu-panel-open", menu_anim_id),
+        Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+        |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
+    );
+
+    if let Some((ax, ay)) = state.anchor {
+        overlay = overlay.child(
+            gpui::anchored()
+                .position(gpui::point(px(ax as f32), px(ay as f32)))
+                .child(animated_panel),
+        );
+    } else {
+        overlay = overlay.child(animated_panel);
+    }
 
     if let Some((parent_idx, sub_items)) = active_sub_items {
         let mut sub_panel = div()
             .id(("menu-submenu-panel", parent_idx))
-            .absolute()
             .w(px(210.0))
             .py(px(6.0))
             .rounded(px(10.0))
@@ -336,29 +353,6 @@ pub fn render_menu_overlay(
                 cx.stop_propagation();
             });
 
-        sub_panel = match menu_id {
-            MenuId::GameContext => sub_panel
-                .top(px(140.0 + (parent_idx as f32) * 30.0))
-                .left(px(504.0)),
-            MenuId::Steam => sub_panel
-                .top(px(30.0 + (parent_idx as f32) * 30.0))
-                .left(px(242.0)),
-            MenuId::View => sub_panel
-                .top(px(30.0 + (parent_idx as f32) * 30.0))
-                .left(px(298.0)),
-            MenuId::Friends => sub_panel
-                .top(px(30.0 + (parent_idx as f32) * 30.0))
-                .left(px(346.0)),
-            MenuId::Games => sub_panel
-                .top(px(30.0 + (parent_idx as f32) * 30.0))
-                .left(px(410.0)),
-            MenuId::Help => sub_panel
-                .top(px(30.0 + (parent_idx as f32) * 30.0))
-                .left(px(470.0)),
-            MenuId::UserStatus => sub_panel.top(px(68.0)).right(px(250.0)),
-            MenuId::Attachment => sub_panel.bottom(px(64.0)).right(px(258.0)),
-        };
-
         for (sub_idx, sub) in sub_items.iter().enumerate() {
             sub_panel = sub_panel.child(render_menu_item_row(
                 1000 + sub_idx,
@@ -369,11 +363,50 @@ pub fn render_menu_overlay(
             ));
         }
 
-        overlay = overlay.child(sub_panel.with_animation(
+        let animated_sub = sub_panel.with_animation(
             ("menu-sub-open", parent_idx as u64),
             Animation::new(Duration::from_millis(120)).with_easing(ease_out_quint()),
-            |el, delta| el.opacity(delta).ml(px((1.0 - delta) * -6.0)),
-        ));
+            |el, delta| el.opacity(delta),
+        );
+
+        if let Some((ax, ay)) = state.anchor {
+            let sub_x = if ax > 820 {
+                (ax - 216).max(8)
+            } else {
+                ax + 236
+            };
+            let sub_y = ay + (parent_idx as i32) * 30;
+            overlay = overlay.child(
+                gpui::anchored()
+                    .position(gpui::point(px(sub_x as f32), px(sub_y as f32)))
+                    .child(animated_sub),
+            );
+        } else {
+            let mut positioned_sub = div().absolute();
+            positioned_sub = match menu_id {
+                MenuId::GameContext => positioned_sub
+                    .top(px(140.0 + (parent_idx as f32) * 30.0))
+                    .left(px(504.0)),
+                MenuId::Steam => positioned_sub
+                    .top(px(30.0 + (parent_idx as f32) * 30.0))
+                    .left(px(242.0)),
+                MenuId::View => positioned_sub
+                    .top(px(30.0 + (parent_idx as f32) * 30.0))
+                    .left(px(298.0)),
+                MenuId::Friends => positioned_sub
+                    .top(px(30.0 + (parent_idx as f32) * 30.0))
+                    .left(px(346.0)),
+                MenuId::Games => positioned_sub
+                    .top(px(30.0 + (parent_idx as f32) * 30.0))
+                    .left(px(410.0)),
+                MenuId::Help => positioned_sub
+                    .top(px(30.0 + (parent_idx as f32) * 30.0))
+                    .left(px(470.0)),
+                MenuId::UserStatus => positioned_sub.top(px(68.0)).right(px(250.0)),
+                MenuId::Attachment => positioned_sub.bottom(px(64.0)).right(px(258.0)),
+            };
+            overlay = overlay.child(positioned_sub.child(animated_sub));
+        }
     }
 
     Some(overlay)
