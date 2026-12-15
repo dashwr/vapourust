@@ -291,13 +291,25 @@ impl SteamAssetResolver {
     }
 }
 
-/// Embedded Vapourust brand logo PNG loaded once and shared across renders.
+/// Embedded compact Vapourust brand logo PNG loaded once and shared across renders.
 pub fn vapourust_logo_image() -> std::sync::Arc<gpui::Image> {
     static LOGO: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
     LOGO.get_or_init(|| {
         std::sync::Arc::new(gpui::Image::from_bytes(
             gpui::ImageFormat::Png,
-            include_bytes!("../assets/vapourust-logo.png").to_vec(),
+            include_bytes!("../assets/vapourust-logo-sm.png").to_vec(),
+        ))
+    })
+    .clone()
+}
+
+/// Embedded Vapourust SVG mark (steering wheel + flame) for compact icon slots.
+pub fn vapourust_mark_image() -> std::sync::Arc<gpui::Image> {
+    static MARK: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Svg,
+            include_bytes!("../assets/vapourust-mark.svg").to_vec(),
         ))
     })
     .clone()
