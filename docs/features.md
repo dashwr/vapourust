@@ -1,52 +1,26 @@
-# escopo de funcionalidades
+# matriz de funcionalidades e prioridades — vapourust
 
-checklist baseada nas funcionalidades planejadas na branch `c#-remake` do `OpenSteamClient`, organizada por fases de implementação.
+## 1. extrema prioridade (fundação + núcleo diário)
+- **setup inicial e coexistência:** detectar instalação Steam existente (ou iniciar do zero), ler `steamapps` e bibliotecas sem quebrar o cliente oficial.
+- **interfaces nativas (`gpui`):** Library Home, Game Detail, Settings (com Bento), Notifications, Deck Mode (controller-first) e sistema de temas.
+- **context menus:** menus de barra superior, jogo, amigo, status do usuário, storage e anexos do chat.
+- **autenticação:** login por usuário/senha + Steam Guard e login por **QR code**, com sessão persistida com segurança.
+- **navegador integrado ultraleve:** suporte a páginas web do Steam (`Store`, `Community`, `Profile`, `Guides`, `Support`) com sessão autenticada.
+- **amigos e chat:** lista de amigos, presença, chat em abas, links, emoticons, upload de imagens/screenshots com spoiler e convites.
 
-## fase 0 — fundação e FFI
-- [ ] setup do cargo workspace (`vapourust-sys`, `vapourust-core`, `vapourust-cli`)
-- [ ] carregamento dinâmico de `steamclient.so` (`CreateInterface`)
-- [ ] sistema de callbacks (`Steam_BGetCallback`) sem alto uso de CPU
-- [ ] sistema de callresults (resultados assíncronos não-callback)
-- [ ] parser/escritor VDF para configurações e `appmanifest_*.acf`
+## 2. assim que possível (ecossistema de jogo)
+- **storage:** gerenciamento de drives, visualização de espaço por categoria, mover jogos, verificar integridade e linking com `steamapps`.
+- **steam cloud:** sincronização de saves antes/depois do jogo e modal de resolução de conflitos.
+- **screenshots:** captura via overlay (`F12`), upload via Steamworks e modal pós-jogo para selecionar e postar capturas.
+- **steam overlay:** HUD in-game (Shift+Tab), FPS counter configurável nos 4 cantos, chat/notas/conquistas rápidos.
+- **steamVR:** detecção e disparo do runtime SteamVR reaproveitando os binários originais.
 
-## fase 1 — autenticação e CLI mínima
-- [ ] login com usuário/senha + 2FA
-- [ ] login via QR code
-- [ ] persistência de sessão / auto-login
-- [ ] listar jogos da conta e jogos instalados localmente
-- [ ] lançar jogo nativo ou via proton a partir da CLI
+## 3. menor prioridade (próximo a release / MTP)
+- **controller (Steam Input):** detecção, testes e configuração de controles reaproveitando/integrando com Steam Input.
+- **remote play:** streaming reaproveitando o máximo possível do runtime original para garantir paridade.
 
-## fase 2 — biblioteca, downloads e configurações
-- [ ] handler do protocolo `steam://`
-- [ ] startup wizard (configurações iniciais e vinculação de `steamapps`)
-- [ ] gerenciamento de pastas de biblioteca (`libraryfolders.vdf`)
-- [ ] lista de jogos performática com barra de busca e menu de contexto
-- [ ] visualização focada do jogo (artes, artes customizadas, botões rápidos, notícias/patch notes)
-- [ ] coleções com edição local e sincronização com a nuvem
-- [ ] página de downloads (fila, reordenar, cancelar, limite de velocidade, botão "baixar todas as atualizações")
-- [ ] configurações por jogo:
-  - [ ] opções de lançamento (linha de comando, padrão, customizadas)
-  - [ ] idioma
-  - [ ] seleção de beta branch
-  - [ ] configurações de compatibilidade/proton
-
-## fase 3 — social, cloud, achievements e workshop
-- [ ] lista de amigos (ordenação online/em jogo/offline, cores por status, timer "offline há", rich presence, avatares, avatares animados, molduras, miniprofiles)
-- [ ] alteração de nome de persona e foto de perfil
-- [ ] chats e convites (incluindo entrar no jogo do amigo)
-- [ ] achievements
-- [ ] steam cloud (sincronização, espaço usado, resolução de conflitos e filebrowser)
-- [ ] family sharing
-- [ ] workshop / mods (tamanho instalado, listar itens, desinscrever, ativar/desativar sem desinscrever, ordem de carga)
-
-## fase 4 — ferramentas avançadas e linux QOL
-- [ ] depot browser (baixar depots extras e arquivos individuais)
-- [ ] build history browser (consultar histórico e travar build específica)
-- [ ] integração com protondb
-- [ ] ferramentas de compatibilidade linux:
-  - [ ] baixar compat tools (ex: GE-Proton)
-  - [ ] rodar `.exe` arbitrário dentro do prefixo do jogo
-  - [ ] abrir `winecfg` / `winetricks` / `protontricks` para o jogo
-  - [ ] ajustar preferências de compatibilidade (ex: `forcelgaddr`) pela UI
-- [ ] overlay em jogo (opcional / fase tardia)
-- [ ] suporte a windows (opcional / fase tardia)
+## 4. omitidos até release
+- **broadcasting** (omitido)
+- **music** (omitido)
+- **voice chats** (considerar pós-release)
+- **game recording** (avaliar port pós-release; se custoso, dropar)

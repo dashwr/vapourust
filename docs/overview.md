@@ -1,14 +1,12 @@
 # vapourust — visão geral
 
-`vapourust` é um cliente steam aberto, nativo 64-bit e escrito em rust, feito para uso pessoal e aprendizado. o foco é reescrever o máximo possível do frontend e da camada de cliente em rust, entregando paridade funcional com as features planejadas na branch `c#-remake` do `OpenSteamClient`, sem depender de tecnologias web (CEF / `steamwebhelper`).
+`vapourust` é um cliente Steam nativo 64-bit em Rust para Linux, projetado como um **steam+**: mantém paridade funcional com o cliente oficial (sem remover funções essenciais por conveniência), substitui a shell pesada baseada em Chromium/CEF por interface nativa acelerada por GPU, e adiciona temas e acabamento moderno inspirado em Steam Deck Mode + COSMIC/Qt6.
 
-## princípios
-- **nativo e leve:** executável 64-bit em rust, sem navegador embarcado (CEF) e sem exigir bibliotecas multilib 32-bit para a interface.
-- **backend pragmático:** integra-se à `steamclient.so` (linux) / `steamclient.dll` (windows) via camada FFI enxuta, preservando compatibilidade com DRM, downloads, cloud saves, proton e steamworks.
-- **desenvolvimento incremental:** começar por um núcleo sólido (FFI + callbacks + CLI) antes de construir a interface gráfica completa.
-- **linux-first:** prioridade para linux 64-bit (integração com proton, prefixos wine, protondb e `steam-runtime`), mantendo a porta aberta para windows.
-
-## limitações conhecidas (herdadas da `steamclient`)
-- jogos protegidos por VAC não são suportados.
-- jogos que dependem de `ISteamHTMLSurface` (ex: MOTDs antigos em source engine) não são suportados sem webview.
-- mudanças da valve nas interfaces internas da `steamclient.so` exigem atualização das definições de ABI/vtables.
+## princípios inegociáveis
+- **Wayland nativo e acelerado por GPU:** construído com `gpui` (Vulkan/Wayland).
+- **coexistência segura com o Steam oficial:** aproveita `steamapps`, manifests, bibliotecas e configs pré-existentes do cliente oficial, continuando íntegro caso o cliente oficial seja aberto ou sobrescreva arquivos.
+- **temas desde a base:** `COSMIC Dark`, `Qt6 Breeze`, `Steam Classic` e temas customizados.
+- **híbrido desktop + deck mode:** cliente desktop produtivo com mouse herdando a linguagem visual limpa do Deck Mode, mais modo `Deck Mode` (Big Picture) 100% controller-first estilo console/Xbox.
+- **navegador integrado ultraleve:** webview enxuto com contexto de sessão Steam apenas para páginas web (`Store`, `Community`, `Profile`, `Guides`, `Support`).
+- **reaproveitamento pragmático:** onde reescrever gera custo desproporcional com paridade parcial (SteamVR, Remote Play, Steam Input, runtime Proton), reaproveitar os binários/fluxos originais.
+- **segurança com a API da Steam:** cache local agressivo, rate limiting centralizado e zero chamadas reais em CI.

@@ -1,0 +1,1481 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="cosmic-dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>vapourust — Interactive UI Mockups (Steam Deck / COSMIC / Qt6)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Top Mockup Switcher Bar -->
+  <header class="mockup-bar">
+    <div class="mockup-bar-left">
+      <span class="mockup-brand">vapourust mockups</span>
+      <button class="mockup-btn active" data-screen="library">1. Library &amp; Game Detail</button>
+      <button class="mockup-btn" data-screen="menus">2. Context Menus</button>
+      <button class="mockup-btn" data-screen="notifications">3. Notifications</button>
+      <button class="mockup-btn" data-screen="friends">4. Friends &amp; Chat</button>
+      <button class="mockup-btn" data-screen="settings">5. Settings</button>
+      <button class="mockup-btn" data-screen="deck">6. Deck Mode</button>
+    </div>
+    <div class="mockup-bar-right">
+      <span class="theme-label">theme:</span>
+      <button class="mockup-btn active" data-theme-btn="cosmic-dark">COSMIC Dark</button>
+      <button class="mockup-btn" data-theme-btn="qt6-breeze">Qt6 Breeze</button>
+      <button class="mockup-btn" data-theme-btn="steam-classic">Steam Classic</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- ============================================================
+         SCREEN 1: LIBRARY HOME + GAME DETAIL + WEBVIEW PLACEHOLDER
+         ============================================================ -->
+    <section class="screen active" id="screen-library">
+      <div class="steam-window">
+        <!-- Menubar -->
+        <div class="steam-menubar">
+          <div class="menubar-left">
+            <button class="menu-trigger" data-topmenu="steam"><span data-ico="steam-mark" data-size="14"></span> Steam</button>
+            <button class="menu-trigger" data-topmenu="view">View</button>
+            <button class="menu-trigger" data-topmenu="friends">Friends</button>
+            <button class="menu-trigger" data-topmenu="games">Games</button>
+            <button class="menu-trigger" data-topmenu="help">Help</button>
+          </div>
+          <div class="menubar-right">
+            <button class="top-icon-btn accent-btn" title="What's New" onclick="openWebview('Steam News &amp; Announcements', 'https://store.steampowered.com/news/')"><span data-ico="megaphone-filled" data-size="14"></span></button>
+            <button class="top-icon-btn has-notif" title="Notifications" onclick="switchScreen('notifications')"><span data-ico="bell-filled" data-size="14"></span></button>
+            <button class="user-pill" data-topmenu="user">
+              <span class="js-avatar-sm"></span>
+              <span class="js-username">dasher</span>
+              <span data-ico="chevron-down" data-size="12"></span>
+            </button>
+            <div class="win-controls">
+              <button class="win-ctrl" onclick="showToast('Minimize window')"><span data-ico="minus" data-size="14"></span></button>
+              <button class="win-ctrl" onclick="showToast('Maximize / Restore window')"><span data-ico="square" data-size="12"></span></button>
+              <button class="win-ctrl close" onclick="showToast('Close to Wayland tray')"><span data-ico="x" data-size="14"></span></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Primary Navbar -->
+        <div class="steam-navbar">
+          <div class="nav-arrows">
+            <button class="nav-arrow" onclick="showLibraryHome()" title="Back"><span data-ico="arrow-left" data-size="15"></span></button>
+            <button class="nav-arrow" onclick="showToast('Forward history')" title="Forward"><span data-ico="arrow-right" data-size="15"></span></button>
+          </div>
+          <nav class="nav-tabs">
+            <button class="nav-tab" data-nav="store" onclick="openWebview('Steam Store', 'https://store.steampowered.com/')">STORE</button>
+            <button class="nav-tab active" data-nav="library" onclick="showLibraryHome()">LIBRARY</button>
+            <button class="nav-tab" data-nav="community" onclick="openWebview('Steam Community', 'https://steamcommunity.com/')">COMMUNITY</button>
+            <button class="nav-tab" data-nav="profile" onclick="openWebview('Profile — dasher', 'https://steamcommunity.com/id/dasher')"><span class="js-username-upper">DASHER</span></button>
+          </nav>
+        </div>
+
+        <!-- Library Body -->
+        <div class="library-body">
+          <!-- Left Sidebar -->
+          <aside class="lib-sidebar">
+            <div class="sidebar-home-row">
+              <button class="home-btn" onclick="showLibraryHome()">Home</button>
+              <button class="icon-sq-btn" title="Collections" onclick="showToast('Collections Grid view')"><span data-ico="layout-grid" data-size="15"></span></button>
+            </div>
+            <div class="sidebar-filter-row">
+              <button class="filter-select" onclick="showToast('Filter: Games, Software, Tools')">
+                <span>Games and Software</span>
+                <span data-ico="chevron-down" data-size="13"></span>
+              </button>
+              <button class="filter-mini-btn" title="Sort by Recent" onclick="this.classList.toggle('active')"><span data-ico="clock" data-size="15"></span></button>
+              <button class="filter-mini-btn active" title="Ready to Play" onclick="this.classList.toggle('active')"><span data-ico="play-filled" data-size="14"></span></button>
+            </div>
+            <div class="sidebar-search">
+              <div class="search-box">
+                <span data-ico="search" data-size="14"></span>
+                <input type="text" id="sidebar-search-input" placeholder="Search by Name">
+                <button title="Advanced Filter" onclick="showToast('Advanced tag/hardware filters')"><span data-ico="sliders-horizontal" data-size="14"></span></button>
+              </div>
+            </div>
+            <div class="sidebar-games" id="sidebar-games-list"></div>
+          </aside>
+
+          <!-- Right Area: Home View -->
+          <div class="lib-home-view" id="lib-home-view">
+            <div>
+              <div class="shelf-header">
+                <div class="shelf-title-wrap">
+                  <span class="shelf-title">What's New</span>
+                  <button class="filter-mini-btn" onclick="switchScreen('settings'); selectSettingsSection('library')"><span data-ico="settings" data-size="14"></span></button>
+                </div>
+                <div class="shelf-arrows">
+                  <button class="filter-mini-btn"><span data-ico="chevron-left" data-size="16"></span></button>
+                  <button class="filter-mini-btn"><span data-ico="chevron-right" data-size="16"></span></button>
+                </div>
+              </div>
+              <div class="news-grid" id="whats-new-grid"></div>
+            </div>
+
+            <div class="add-shelf-row">
+              <button class="add-shelf-btn" onclick="showToast('Add new shelf to Library Home')">
+                <span data-ico="plus-circle" data-size="14"></span> Add shelf
+              </button>
+            </div>
+
+            <div>
+              <div class="shelf-header">
+                <div class="shelf-title-wrap">
+                  <span class="shelf-title">Recent Games</span>
+                  <span data-ico="chevron-down" data-size="14"></span>
+                </div>
+                <div class="shelf-arrows">
+                  <button class="filter-mini-btn"><span data-ico="chevron-left" data-size="16"></span></button>
+                  <button class="filter-mini-btn"><span data-ico="chevron-right" data-size="16"></span></button>
+                </div>
+              </div>
+              <div class="recent-row" id="recent-games-row"></div>
+            </div>
+
+            <div>
+              <div class="shelf-header">
+                <div>
+                  <div class="shelf-title-wrap">
+                    <span class="shelf-title">Play Next</span>
+                    <span data-ico="chevron-down" data-size="14"></span>
+                  </div>
+                  <div class="shelf-sub">Players like you love these unplayed games in your library</div>
+                </div>
+                <div class="shelf-arrows">
+                  <button class="filter-mini-btn"><span data-ico="chevron-left" data-size="16"></span></button>
+                  <button class="filter-mini-btn"><span data-ico="chevron-right" data-size="16"></span></button>
+                </div>
+              </div>
+              <div class="play-next-row" id="play-next-row"></div>
+            </div>
+          </div>
+
+          <!-- Right Area: Game Detail View (Refs 52-55) -->
+          <div class="game-detail-view" id="game-detail-view">
+            <div class="game-hero-banner">
+              <div class="game-hero-top">
+                <span class="card-tag" id="gd-category">[A] SINGLEPLAYER</span>
+              </div>
+              <div class="game-hero-title" id="gd-title">ALAN WAKE</div>
+            </div>
+
+            <div class="game-action-bar">
+              <div class="game-action-left">
+                <button class="play-btn-lg" id="gd-play-btn" onclick="togglePlayGame()">
+                  <span data-ico="play-filled" data-size="16"></span>
+                  <span id="gd-play-label">PLAY</span>
+                </button>
+                <div class="game-stat">
+                  <span data-ico="cloud" data-size="18"></span>
+                  <div>
+                    <div class="game-stat-label">CLOUD STATUS</div>
+                    <div class="game-stat-val">Up to date</div>
+                  </div>
+                </div>
+                <div class="game-stat">
+                  <div>
+                    <div class="game-stat-label">LAST PLAYED</div>
+                    <div class="game-stat-val" id="gd-last-played">Today</div>
+                  </div>
+                </div>
+                <div class="game-stat">
+                  <span data-ico="clock" data-size="18"></span>
+                  <div>
+                    <div class="game-stat-label">PLAY TIME</div>
+                    <div class="game-stat-val" id="gd-playtime">7.6 hours</div>
+                  </div>
+                </div>
+                <div class="game-stat" style="cursor:pointer" onclick="openModal('modal-achievements')">
+                  <span data-ico="award" data-size="18"></span>
+                  <div>
+                    <div class="game-stat-label">ACHIEVEMENTS</div>
+                    <div class="game-stat-val" id="gd-ach-summary">16/67</div>
+                  </div>
+                </div>
+              </div>
+              <div class="game-action-right">
+                <button class="icon-sq-btn" title="Manage" data-topmenu="game-ctx"><span data-ico="settings" data-size="15"></span></button>
+                <button class="icon-sq-btn" title="Game Info" onclick="showToast('Game Info &amp; Proton compatibility details')"><span data-ico="layers" data-size="15"></span></button>
+                <button class="icon-sq-btn" id="gd-fav-btn" title="Favorite" onclick="toggleFavorite()"><span data-ico="heart" data-size="15"></span></button>
+              </div>
+            </div>
+
+            <div class="game-subnav">
+              <button class="game-subnav-link" onclick="openWebview('Store Page', 'https://store.steampowered.com/app/108710')">Store Page</button>
+              <button class="game-subnav-link" onclick="openWebview('DLC', 'https://store.steampowered.com/dlc/108710')">DLC</button>
+              <button class="game-subnav-link" onclick="openWebview('Community Hub', 'https://steamcommunity.com/app/108710')">Community Hub</button>
+              <button class="game-subnav-link" onclick="openWebview('Points Shop', 'https://store.steampowered.com/points/shop/app/108710')">Points Shop</button>
+              <button class="game-subnav-link" onclick="openWebview('Discussions', 'https://steamcommunity.com/app/108710/discussions')">Discussions</button>
+              <button class="game-subnav-link" onclick="openWebview('Guides', 'https://steamcommunity.com/app/108710/guides')">Guides</button>
+              <button class="game-subnav-link" onclick="openWebview('Support', 'https://help.steampowered.com/')">Support</button>
+            </div>
+
+            <div class="game-detail-grid">
+              <div>
+                <!-- Review prompt -->
+                <div class="detail-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                  <div>
+                    <div style="font-size:12px;color:var(--accent);margin-bottom:2px;">You've played for <span id="gd-review-hrs">7.6 hours</span></div>
+                    <div style="font-size:13px;">Would you recommend this game to other players?</div>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn-secondary" onclick="openReviewModal(true)"><span data-ico="thumbs-up" data-size="14"></span> Yes</button>
+                    <button class="btn-secondary" onclick="openReviewModal(false)">No</button>
+                    <button class="btn-secondary" onclick="showToast('Review prompt dismissed')">Maybe Later</button>
+                  </div>
+                </div>
+
+                <!-- Activity -->
+                <div class="detail-card">
+                  <div class="detail-card-title">Activity</div>
+                  <input type="text" class="modal-input" style="margin:0 0 12px" placeholder="Say something about this game to your friends..." onkeydown="if(event.key==='Enter'){showToast('Status posted to Activity feed');this.value='';}">
+                  <div class="setting-row" style="margin-bottom:0">
+                    <div style="display:flex;align-items:center;gap:12px;">
+                      <span data-ico="wrench" data-size="18"></span>
+                      <div>
+                        <div style="font-size:11px;color:var(--text-muted)">SMALL UPDATE / PATCH NOTES</div>
+                        <div style="font-size:13.5px;font-weight:500;">Update Notes — Stability &amp; Linux Fixes</div>
+                      </div>
+                    </div>
+                    <button class="btn-secondary" onclick="showToast('Opening patch notes')">Read</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right Column -->
+              <div>
+                <div class="detail-card">
+                  <div class="detail-card-title">Friends Who Play</div>
+                  <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">2 friends have played previously</div>
+                  <div style="display:flex;gap:6px;margin-bottom:10px;" id="gd-friends-avatars"></div>
+                  <button class="game-subnav-link" style="color:var(--accent)" onclick="switchScreen('friends')">View all friends who play</button>
+                </div>
+
+                <div class="detail-card">
+                  <div class="detail-card-title">Achievements</div>
+                  <div style="font-size:12px;color:var(--text-secondary);">You've unlocked 16/67 (24%)</div>
+                  <div class="ach-bar-track"><div class="ach-bar-fill" style="width:24%"></div></div>
+                  <div class="ach-tiles" id="gd-ach-tiles"></div>
+                  <button class="btn-secondary" style="width:100%" onclick="openModal('modal-achievements')">View My Achievements</button>
+                </div>
+
+                <div class="detail-card">
+                  <div class="detail-card-title">Notes</div>
+                  <div id="gd-notes-list" style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">No notes for this game yet.</div>
+                  <button class="btn-secondary" style="width:100%" onclick="addGameNote()">New Note</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Area: Lightweight WebView Placeholder -->
+          <div class="webview-placeholder" id="webview-placeholder">
+            <span class="webview-badge">LIGHTWEIGHT STEAM WEBVIEW</span>
+            <h2 id="wv-title">Steam Store</h2>
+            <div id="wv-url" style="font-size:12px;color:var(--text-muted)">https://store.steampowered.com/</div>
+            <p style="max-width:440px;font-size:12.5px;color:var(--text-secondary)">
+              This route renders inside vapourust's lightweight embedded webview with Steam session cookies injected. All native UI screens remain interactive.
+            </p>
+            <button class="btn-primary" onclick="showLibraryHome()">Return to Native Library</button>
+          </div>
+        </div>
+
+        <!-- Bottom Status Bar -->
+        <footer class="steam-footer">
+          <button class="footer-btn" onclick="showToast('Add a Non-Steam Game / Activate a Product')"><span data-ico="plus" data-size="14"></span> Add a Game</button>
+          <button class="footer-btn" onclick="switchScreen('settings'); selectSettingsSection('downloads')"><span data-ico="download" data-size="14"></span> Downloads — 11 of 11 Items Complete</button>
+          <button class="footer-btn" onclick="switchScreen('friends')"><span data-ico="users" data-size="14"></span> Friends &amp; Chat</button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 2: ALL CONTEXT MENUS SHOWCASE
+         ============================================================ -->
+    <section class="screen" id="screen-menus">
+      <div class="menus-showcase">
+        <div class="menus-grid" id="menus-showcase-grid"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 3: NOTIFICATIONS POPOVER (Ref 03)
+         ============================================================ -->
+    <section class="screen" id="screen-notifications">
+      <div class="center-stage">
+        <div class="notif-popover">
+          <div class="notif-header">
+            <h3>Notifications</h3>
+            <div class="notif-actions">
+              <button class="btn-secondary" style="min-height:26px;padding:2px 8px;font-size:11.5px;" onclick="markAllNotifsRead()">Mark all as read</button>
+              <button class="icon-sq-btn" style="width:26px;height:26px" onclick="switchScreen('settings'); selectSettingsSection('notifications')"><span data-ico="settings" data-size="14"></span></button>
+            </div>
+          </div>
+          <div class="notif-list" id="notif-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 4: FRIENDS LIST & CHAT WINDOW (Refs 02, 45-51)
+         ============================================================ -->
+    <section class="screen" id="screen-friends">
+      <div class="friends-workspace">
+        <!-- Friends List Window -->
+        <div class="friends-win">
+          <div class="subwin-bar">
+            <span style="font-size:12px;font-weight:600;color:var(--text-secondary)">Friends List</span>
+            <div class="win-controls">
+              <button class="win-ctrl" onclick="switchScreen('settings'); selectSettingsSection('friends')"><span data-ico="settings" data-size="13"></span></button>
+              <button class="win-ctrl" onclick="switchScreen('library')"><span data-ico="x" data-size="13"></span></button>
+            </div>
+          </div>
+          <div class="friends-profile">
+            <div class="friends-profile-left">
+              <span class="js-avatar-md"></span>
+              <div>
+                <button class="friends-user-name" onclick="openModal('modal-edit-profile')">
+                  <span class="js-username">dasher</span>
+                  <span data-ico="edit-3" data-size="12"></span>
+                </button>
+                <div class="friends-user-status" id="user-status-label">Online</div>
+              </div>
+            </div>
+            <button class="icon-sq-btn" title="Status" data-topmenu="user"><span data-ico="chevron-down" data-size="14"></span></button>
+          </div>
+          <div class="friends-toolbar">
+            <span style="font-size:12px;font-weight:600;color:var(--text-secondary)">FRIENDS (6)</span>
+            <button class="icon-sq-btn" style="width:26px;height:26px" title="Add a Friend" onclick="openModal('modal-invite-friends')"><span data-ico="user-plus" data-size="14"></span></button>
+          </div>
+          <div class="friends-list-scroll" id="friends-list-scroll"></div>
+        </div>
+
+        <!-- Chat Window -->
+        <div class="chat-win">
+          <div class="chat-tabs-bar">
+            <div class="chat-tabs" id="chat-tabs"></div>
+            <div class="win-controls">
+              <button class="win-ctrl" title="Invite Friends to Group Chat" onclick="openModal('modal-invite-friends')"><span data-ico="user-plus" data-size="14"></span></button>
+              <button class="win-ctrl" onclick="switchScreen('library')"><span data-ico="x" data-size="14"></span></button>
+            </div>
+          </div>
+          <div class="chat-top-tools">
+            <div class="chat-date-divider">Tuesday, December 15, 2026</div>
+          </div>
+          <div class="chat-messages" id="chat-messages"></div>
+
+          <!-- Popovers inside Chat -->
+          <div class="chat-popover" id="pop-attach">
+            <div class="ctx-menu" style="border:none;box-shadow:none">
+              <button class="ctx-item" onclick="openChatPopover('pop-upload')"><span class="ctx-item-left"><span data-ico="image" data-size="14"></span> Upload an Image</span></button>
+              <button class="ctx-item" onclick="openChatPopover('pop-upload')"><span class="ctx-item-left"><span data-ico="camera" data-size="14"></span> Upload Last Screenshot</span></button>
+              <button class="ctx-item" onclick="insertChatMessage('https://steamcommunity.com/tradeoffer/new/?partner=10482910&token=x9K2mP1a'); closeChatPopovers();"><span class="ctx-item-left"><span data-ico="arrow-left-right" data-size="14"></span> Share Your Trade Offer URL</span></button>
+            </div>
+          </div>
+
+          <div class="chat-popover upload-preview-box" id="pop-upload">
+            <div style="font-size:12px;font-weight:600;margin-bottom:8px;">Upload Image</div>
+            <div class="upload-thumb">
+              <span data-ico="image" data-size="24"></span>
+              <span style="font-size:11.5px;">screenshot_2026_12_15.png</span>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:10px;cursor:pointer;">
+              <input type="checkbox" id="upload-spoiler-cb"> Tag as Spoiler
+            </label>
+            <div style="display:flex;justify-content:flex-end;gap:6px;">
+              <button class="btn-secondary" style="min-height:28px" onclick="closeChatPopovers()">Cancel</button>
+              <button class="btn-primary" style="min-height:28px" onclick="sendMockUpload()">Send</button>
+            </div>
+          </div>
+
+          <div class="chat-popover" id="pop-emoticons">
+            <div style="padding:8px 10px 0;font-size:11px;font-weight:600;color:var(--text-muted)">STEAM EMOTICONS (SVG)</div>
+            <div class="emoticon-grid" id="emoticon-grid"></div>
+          </div>
+
+          <div class="chat-composer">
+            <div class="chat-input-wrap">
+              <input type="text" id="chat-input" placeholder="Message Friend 1..." onkeydown="if(event.key==='Enter') sendChatInput()">
+              <button class="chat-send-btn" onclick="sendChatInput()" title="Send"><span data-ico="send-filled" data-size="15"></span></button>
+            </div>
+            <button class="chat-action-btn" title="Emoticons" onclick="toggleChatPopover('pop-emoticons')"><span data-ico="smile" data-size="16"></span></button>
+            <button class="chat-action-btn" title="Attach" onclick="toggleChatPopover('pop-attach')"><span data-ico="paperclip" data-size="16"></span></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 5: SETTINGS (Refs 05-44, Steam Deck / COSMIC)
+         ============================================================ -->
+    <section class="screen" id="screen-settings">
+      <div class="settings-stage">
+        <div class="settings-win">
+          <aside class="settings-nav">
+            <div class="settings-nav-title">STEAM SETTINGS</div>
+            <div class="settings-nav-list" id="settings-nav-list"></div>
+          </aside>
+          <div class="settings-content-col">
+            <div class="settings-topbar">
+              <button class="win-ctrl close" onclick="switchScreen('library')" title="Close Settings"><span data-ico="x" data-size="15"></span></button>
+            </div>
+            <div class="settings-scroll" id="settings-scroll"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 6: DECK MODE (Controller-first / Big Picture, Refs 57-82)
+         ============================================================ -->
+    <section class="screen" id="screen-deck">
+      <div class="deck-shell">
+        <div class="deck-topbar">
+          <div class="deck-search-bar">
+            <span data-ico="search" data-size="16"></span>
+            <span>Search for games or profiles...</span>
+          </div>
+          <div class="deck-status-right">
+            <button class="win-ctrl" title="Notifications" onclick="openQam('notifs')"><span data-ico="bell-filled" data-size="15"></span></button>
+            <button class="win-ctrl" title="Quick Settings" onclick="openQam('quick')"><span data-ico="settings" data-size="15"></span></button>
+            <button class="win-ctrl" title="Performance" onclick="openQam('perf')"><span data-ico="zap" data-size="15"></span></button>
+            <span>04:50</span>
+            <button onclick="openQam('friends')" title="Friends"><span class="js-avatar-sm"></span></button>
+          </div>
+        </div>
+
+        <div class="deck-body" id="deck-body"></div>
+
+        <!-- Left Drawer: STEAM MENU (Ref 71) -->
+        <aside class="deck-drawer-left" id="deck-drawer-left">
+          <button class="deck-drawer-item active" onclick="renderDeckView('home'); toggleDeckDrawer('left', false);"><span data-ico="layout-grid" data-size="16"></span> Home</button>
+          <button class="deck-drawer-item" onclick="renderDeckView('library'); toggleDeckDrawer('left', false);"><span data-ico="layers" data-size="16"></span> Library</button>
+          <button class="deck-drawer-item" onclick="openWebview('Steam Store', 'https://store.steampowered.com/')"><span data-ico="tag" data-size="16"></span> Store</button>
+          <button class="deck-drawer-item" onclick="toggleDeckDrawer('left', false); openQam('friends');"><span data-ico="users" data-size="16"></span> Friends &amp; Chat</button>
+          <button class="deck-drawer-item" onclick="showToast('Media / Screenshots Gallery')"><span data-ico="image" data-size="16"></span> Media</button>
+          <button class="deck-drawer-item" onclick="switchScreen('settings'); selectSettingsSection('downloads');"><span data-ico="download" data-size="16"></span> Downloads</button>
+          <button class="deck-drawer-item" onclick="switchScreen('settings');"><span data-ico="settings" data-size="16"></span> Settings</button>
+          <button class="deck-drawer-item" onclick="switchScreen('library');"><span data-ico="power" data-size="16"></span> Exit Deck Mode</button>
+        </aside>
+
+        <!-- Right Drawer: QUICK ACCESS MENU (Refs 74-78) -->
+        <aside class="deck-drawer-right" id="deck-drawer-right">
+          <div class="qam-rail">
+            <button class="qam-rail-btn" data-qam="notifs" onclick="openQam('notifs')"><span data-ico="bell-filled" data-size="16"></span></button>
+            <button class="qam-rail-btn" data-qam="friends" onclick="openQam('friends')"><span data-ico="users" data-size="16"></span></button>
+            <button class="qam-rail-btn" data-qam="quick" onclick="openQam('quick')"><span data-ico="settings" data-size="16"></span></button>
+            <button class="qam-rail-btn" data-qam="perf" onclick="openQam('perf')"><span data-ico="zap" data-size="16"></span></button>
+          </div>
+          <div class="qam-panel" id="qam-panel"></div>
+        </aside>
+
+        <!-- Bottom Controller Hints Bar -->
+        <footer class="deck-footer">
+          <button class="deck-hint" onclick="toggleDeckDrawer('left')">
+            <span class="deck-btn-badge">STEAM</span>
+            <span>MENU</span>
+          </button>
+          <div class="deck-hints">
+            <button class="deck-hint" onclick="toggleDeckDrawer('right')"><span class="deck-btn-badge">...</span><span>QUICK ACCESS</span></button>
+            <span class="deck-hint"><span class="deck-btn-badge">A</span><span>SELECT</span></span>
+            <button class="deck-hint" onclick="toggleDeckDrawer('left', false); toggleDeckDrawer('right', false); renderDeckView('home');"><span class="deck-btn-badge">B</span><span>BACK</span></button>
+          </div>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Dropdown Menu -->
+  <div class="floating-menu" id="floating-menu"></div>
+
+  <!-- Modal: Edit Profile Name (Ref 45) -->
+  <div class="modal-backdrop" id="modal-edit-profile">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span class="modal-title">Edit Profile Name</span>
+        <button class="win-ctrl" onclick="closeModal('modal-edit-profile')"><span data-ico="x" data-size="15"></span></button>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-secondary)">Choose how your name appears to friends and in games.</div>
+      <input type="text" class="modal-input" id="edit-profile-input" value="dasher">
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modal-edit-profile')">Cancel</button>
+        <button class="btn-primary" onclick="saveProfileName()">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Invite Friends (Ref 48) -->
+  <div class="modal-backdrop" id="modal-invite-friends">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span class="modal-title">Invite Friends</span>
+        <button class="win-ctrl" onclick="closeModal('modal-invite-friends')"><span data-ico="x" data-size="15"></span></button>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:8px;">Invite friends to chat with <span style="color:var(--accent)">you</span> and <span style="color:var(--accent)">Friend 1</span></div>
+      <input type="text" class="modal-input" placeholder="Start typing a name...">
+      <div id="invite-friends-list" style="max-height:220px;overflow-y:auto;"></div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modal-invite-friends')">Cancel</button>
+        <button class="btn-primary" onclick="closeModal('modal-invite-friends'); showToast('Group chat created')">Create chat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Storage Drive (Ref 27-28) -->
+  <div class="modal-backdrop" id="modal-add-drive">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span class="modal-title">Add a new Steam library folder</span>
+        <button class="win-ctrl" onclick="closeModal('modal-add-drive')"><span data-ico="x" data-size="15"></span></button>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px;">Select a drive or mount point for installing games.</div>
+      <select class="steam-select" style="width:100%">
+        <option>/mnt/games-nvme (1.4 TB free)</option>
+        <option>/home/dasher/Games (412 GB free)</option>
+        <option>Let me choose another location...</option>
+      </select>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modal-add-drive')">Cancel</button>
+        <button class="btn-primary" onclick="closeModal('modal-add-drive'); showToast('Library folder added')">Add</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Review (Ref 53) -->
+  <div class="modal-backdrop" id="modal-review">
+    <div class="modal-box" style="width:540px">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title">Review</div>
+          <div style="font-size:12.5px;color:var(--accent)" id="review-game-name">Alan Wake</div>
+        </div>
+        <button class="win-ctrl" onclick="closeModal('modal-review')"><span data-ico="x" data-size="15"></span></button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;background:var(--bg-surface-alt);padding:10px 12px;border-radius:var(--radius-sm);margin-bottom:10px;">
+        <span style="font-size:12.5px;">Would you recommend this game to other players?</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn-primary" id="rev-yes-btn" onclick="setReviewRec(true)">Yes</button>
+          <button class="btn-secondary" id="rev-no-btn" onclick="setReviewRec(false)">No</button>
+        </div>
+      </div>
+      <textarea class="modal-textarea" id="review-textarea" placeholder="Describe what you liked or disliked about this product..."></textarea>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <select class="steam-select" style="min-width:140px"><option>Public</option><option>Friends Only</option></select>
+        <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);">
+          <label><input type="checkbox" checked> Allow comments</label>
+          <label><input type="checkbox"> Attach PC Specs to this review</label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modal-review')">Close</button>
+        <button class="btn-primary" onclick="closeModal('modal-review'); showToast('Review posted')">Post review</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Achievements (Ref 55) -->
+  <div class="modal-backdrop" id="modal-achievements">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="ach-modal-title">Alan Wake — Achievements</div>
+          <div style="font-size:12px;color:var(--text-secondary)">16/67 achievements unlocked (24%)</div>
+        </div>
+        <button class="win-ctrl" onclick="closeModal('modal-achievements')"><span data-ico="x" data-size="15"></span></button>
+      </div>
+      <div class="ach-bar-track"><div class="ach-bar-fill" style="width:24%"></div></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:14px;font-size:12px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;">Show Global Stats <button class="toggle" onclick="this.classList.toggle('on')"></button></label>
+          <label style="display:inline-flex;align-items:center;gap:6px;">Pin Achievements <button class="toggle" onclick="this.classList.toggle('on')"></button></label>
+        </div>
+        <div class="search-box" style="width:220px">
+          <span data-ico="search" data-size="14"></span>
+          <input type="text" id="ach-search-input" placeholder="Search achievements..." oninput="renderAchievementsList()">
+        </div>
+      </div>
+      <div class="ach-modal-list" id="ach-modal-list"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="icons.js"></script>
+  <script src="settings-data.js"></script>
+  <script>
+    // ============================================================
+    // DATA (sanitized: dasher, Friend 1..6, real games)
+    // ============================================================
+    let currentUsername = 'dasher';
+    let activeGame = null;
+    let gameRunning = false;
+    let activeChatIdx = 0;
+
+    const GAMES = [
+      { id: 'picayune', name: 'Picayune Dreams', cat: 'FAVORITES', installed: true, hours: '15.8 hours', last: 'Today', ach: '28/42' },
+      { id: 'alan-wake', name: 'Alan Wake', cat: 'FAVORITES', installed: true, hours: '7.6 hours', last: 'Today', ach: '16/67' },
+      { id: 'cyberpunk', name: 'Cyberpunk 2077', cat: 'FAVORITES', installed: true, hours: '84.2 hours', last: 'Yesterday', ach: '31/57' },
+      { id: 'drg', name: 'Deep Rock Galactic', cat: 'FAVORITES', installed: true, hours: '112.4 hours', last: 'Yesterday', ach: '44/69' },
+      { id: 'ai-somnium', name: 'AI: The Somnium Files', cat: 'FAVORITES', installed: true, hours: '22.1 hours', last: 'Yesterday', ach: '19/45' },
+      { id: 'outlast', name: 'Outlast', cat: 'FAVORITES', installed: false, hours: '6.3 hours', last: 'Nov 12', ach: '5/14' },
+      { id: 'phasmo', name: 'Phasmophobia', cat: '[A] MULTIPLAYER', installed: true, hours: '41.0 hours', last: '3 days ago', ach: '18/54' },
+      { id: 'ror2', name: 'Risk of Rain 2', cat: '[A] MULTIPLAYER', installed: true, hours: '63.5 hours', last: 'Last week', ach: '62/118' },
+      { id: 'stardew', name: 'Stardew Valley', cat: '[A] MULTIPLAYER', installed: true, hours: '95.0 hours', last: 'Last month', ach: '24/49' },
+      { id: 'terraria', name: 'Terraria', cat: '[A] MULTIPLAYER', installed: true, hours: '140.2 hours', last: 'Last month', ach: '71/115' },
+      { id: 'wakfu', name: 'WAKFU', cat: '[A] MULTIPLAYER', installed: true, hours: '18.7 hours', last: 'This week', ach: '9/40' },
+      { id: 'routine', name: 'ROUTINE', cat: '[A] SINGLEPLAYER', installed: true, hours: '4.1 hours', last: 'Today', ach: '6/24' },
+    ];
+
+    const WHATS_NEW = [
+      { date: 'Yesterday', title: 'Half-Life 2: Raising The Bar Returns to Print', game: 'Half-Life 2' },
+      { date: '1 week ago', title: 'Patch Notes 2.13 — Stability & Linux Fixes', game: 'Cyberpunk 2077' },
+      { date: '1 week ago', title: 'Season 05 Maintenance Update', game: 'Deep Rock Galactic' },
+      { date: 'This week', title: 'Welcome to Night City Stories', game: 'Cyberpunk 2077' },
+      { date: 'This week', title: "Winter's Feast Arrives Next Week!", game: "Don't Starve Together" },
+    ];
+
+    const PLAY_NEXT = ['100% Orange Juice', 'Cry of Fear', 'Muck', 'Half-Life: Opposing Force', 'Supermarket Together', 'Dying Light'];
+
+    const FRIENDS = [
+      { name: 'Friend 1', status: 'ingame', sub: 'Playing Deep Rock Galactic' },
+      { name: 'Friend 2', status: 'online', sub: 'Online' },
+      { name: 'Friend 3', status: 'away', sub: 'Away' },
+      { name: 'Friend 4', status: 'offline', sub: 'Last online 2 hours ago' },
+      { name: 'Friend 5', status: 'offline', sub: 'Last online 6 hours ago' },
+      { name: 'Friend 6', status: 'offline', sub: 'Last online 1 day ago' },
+    ];
+
+    const CHATS = [
+      {
+        friend: 'Friend 1',
+        messages: [
+          { author: 'Friend 1', time: '11:02 PM', text: 'ready for Deep Rock Galactic?' },
+          { author: 'dasher', time: '11:05 PM', text: 'launching on vapourust now, check this link:' },
+          { author: 'dasher', time: '11:05 PM', link: 'https://store.steampowered.com/app/548430/Deep_Rock_Galactic/' },
+        ],
+      },
+      {
+        friend: 'Friend 2',
+        messages: [
+          { author: 'Friend 2', time: 'Yesterday', text: 'did you finish Alan Wake?' },
+        ],
+      },
+    ];
+
+    const ACHIEVEMENTS = [
+      { name: "They're Heeeeeere!", desc: "Inanimate objects shouldn't move of their own accord. Put a stop to this affront, oh, say, 20 times.", date: 'Unlocked Apr 2, 2026, 11:11 PM' },
+      { name: 'Heavy Metal', desc: 'Survive the bulldozer attack.', date: 'Unlocked Apr 2, 2026, 9:05 PM' },
+      { name: 'Park Ranger', desc: 'Enjoy the sounds and sights of Elderwood National Park.', date: 'Unlocked Apr 1, 2026, 10:05 PM' },
+      { name: 'Damn Good Cup of Coffee', desc: 'Discover 25 coffee thermoses.', date: 'Unlocked Apr 1, 2026, 9:45 PM' },
+      { name: 'Back! Back, I Say!', desc: 'Save yourself with a flare.', date: 'Unlocked Apr 1, 2026, 9:42 PM' },
+    ];
+
+    const TOP_MENUS = {
+      steam: [
+        { label: 'Change Account...', icon: 'users', fn: () => showToast('Account switcher / QR login') },
+        { label: 'Go Offline...', icon: 'wifi-off', fn: () => showToast('Switch to Offline Mode') },
+        { sep: true },
+        { label: 'Check for Client Updates...', icon: 'refresh-cw', fn: () => showToast('vapourust is up to date') },
+        { label: 'Backup and Restore Games...', icon: 'hard-drive', fn: () => showToast('Backup wizard') },
+        { sep: true },
+        { label: 'Settings', icon: 'settings', fn: () => switchScreen('settings') },
+        { sep: true },
+        { label: 'Exit', icon: 'power', fn: () => showToast('Exit vapourust') },
+      ],
+      view: [
+        { label: 'Library', icon: 'layout-grid', fn: () => showLibraryHome() },
+        { label: 'Downloads', icon: 'download', fn: () => { switchScreen('settings'); selectSettingsSection('downloads'); } },
+        { label: 'Friends', icon: 'users', fn: () => switchScreen('friends') },
+        { sep: true },
+        { label: 'Screenshots', icon: 'camera', fn: () => showToast('Screenshots Manager') },
+        { label: 'Big Picture Mode', icon: 'monitor', fn: () => switchScreen('deck') },
+      ],
+      friends: [
+        { label: 'View Friends List', icon: 'users', fn: () => switchScreen('friends') },
+        { label: 'Add a Friend...', icon: 'user-plus', fn: () => { switchScreen('friends'); openModal('modal-invite-friends'); } },
+        { sep: true },
+        { label: 'Edit Profile Name...', icon: 'edit-3', fn: () => openModal('modal-edit-profile') },
+      ],
+      games: [
+        { label: 'View Games Library', icon: 'layout-grid', fn: () => showLibraryHome() },
+        { label: 'Activate a Product on Steam...', icon: 'tag', fn: () => showToast('Product key activation modal') },
+        { label: 'Add a Non-Steam Game...', icon: 'plus', fn: () => showToast('Add Non-Steam Game') },
+      ],
+      help: [
+        { label: 'Steam Support', icon: 'shield', fn: () => openWebview('Steam Support', 'https://help.steampowered.com/') },
+        { label: 'System Information', icon: 'cpu', fn: () => showToast('Wayland / GPUI Vulkan / Linux x86_64') },
+        { label: 'About vapourust', icon: 'steam-mark', fn: () => showToast('vapourust 0.1.0-alpha (GPUI)') },
+      ],
+      user: [
+        { label: 'Online', dot: 'var(--status-online)', fn: () => setUserStatus('Online') },
+        { label: 'Away', dot: 'var(--warning)', fn: () => setUserStatus('Away') },
+        { label: 'Invisible', dot: 'var(--text-muted)', fn: () => setUserStatus('Invisible') },
+        { sep: true },
+        { label: 'Edit Profile Name...', icon: 'edit-3', fn: () => openModal('modal-edit-profile') },
+        { label: 'Account Details', icon: 'user', fn: () => { switchScreen('settings'); selectSettingsSection('account'); } },
+        { label: 'Sign Out', icon: 'log-out', fn: () => showToast('Sign out & return to QR/Credentials login') },
+      ],
+      'game-ctx': [
+        { label: 'Play', icon: 'play-filled', fn: () => togglePlayGame() },
+        { label: 'Add to Favorites', icon: 'star', fn: () => toggleFavorite() },
+        { sep: true },
+        { label: 'Browse local files', icon: 'folder-open', fn: () => showToast('Opening steamapps/common folder') },
+        { label: 'Properties...', icon: 'settings', fn: () => { switchScreen('settings'); selectSettingsSection('compatibility'); } },
+        { sep: true },
+        { label: 'Uninstall', icon: 'trash-2', fn: () => showToast('Uninstall confirmation') },
+      ],
+    };
+
+    const NOTIFICATIONS = [
+      { unread: true, icon: 'gift', title: 'New item in your inventory', desc: 'You received a Trading Card for Alan Wake.', time: '14 minutes ago' },
+      { unread: true, icon: 'message-square', title: 'Friend 1 sent you a message', desc: 'ready for Deep Rock Galactic?', time: '32 minutes ago' },
+      { unread: false, icon: 'download', title: 'Download complete', desc: 'Cyberpunk 2077 (Patch 2.13) finished installing.', time: '2 hours ago' },
+      { unread: false, icon: 'award', title: 'Achievement unlocked', desc: "Alan Wake — They're Heeeeeere!", time: 'Yesterday' },
+    ];
+
+    // ============================================================
+    // INITIALIZATION & RENDERERS
+    // ============================================================
+    function hydrateIcons(root = document) {
+      root.querySelectorAll('[data-ico]').forEach(el => {
+        el.innerHTML = icon(el.dataset.ico, Number(el.dataset.size || 16));
+      });
+      root.querySelectorAll('.js-avatar-sm').forEach(el => el.innerHTML = defaultAvatar(20, 'online'));
+      root.querySelectorAll('.js-avatar-md').forEach(el => el.innerHTML = defaultAvatar(36, 'online'));
+    }
+
+    function renderSidebar(filter = '') {
+      const container = document.getElementById('sidebar-games-list');
+      const q = filter.trim().toLowerCase();
+      const cats = ['FAVORITES', '[A] MULTIPLAYER', '[A] SINGLEPLAYER'];
+      let html = '';
+      cats.forEach(cat => {
+        const list = GAMES.filter(g => g.cat === cat && g.name.toLowerCase().includes(q));
+        if (!list.length) return;
+        html += `<div class="cat-header">${icon('chevron-down', 12)} <span>${cat}</span> <span class="cat-count">(${list.length})</span></div>`;
+        list.forEach(g => {
+          const sel = activeGame && activeGame.id === g.id ? 'selected' : '';
+          const inst = g.installed ? 'installed' : '';
+          html += `<div class="game-row ${sel} ${inst}" onclick="openGameDetail('${g.id}')">
+            <span class="game-mini-ico">${g.name.slice(0, 2).toUpperCase()}</span>
+            <span>${g.name}</span>
+          </div>`;
+        });
+      });
+      container.innerHTML = html;
+    }
+
+    function renderLibraryHome() {
+      document.getElementById('whats-new-grid').innerHTML = WHATS_NEW.map(n => `
+        <div class="news-card" onclick="showToast('${n.game}: ${n.title}')">
+          <div class="news-thumb"><span class="news-date">${n.date}</span></div>
+          <div class="news-body">
+            <div class="news-headline">${n.title}</div>
+            <div class="news-game">${n.game}</div>
+          </div>
+        </div>
+      `).join('');
+
+      const hero = GAMES[0];
+      const others = [GAMES[1], GAMES[11], GAMES[4], GAMES[3], GAMES[2]];
+      document.getElementById('recent-games-row').innerHTML = `
+        <div class="hero-game-card" onclick="openGameDetail('${hero.id}')">
+          <div class="hero-art"><span class="hero-art-title">${hero.name.toUpperCase()}</span></div>
+          <div class="hero-meta">
+            <button class="play-btn-sq" onclick="event.stopPropagation(); openGameDetail('${hero.id}'); togglePlayGame();">${icon('play-filled', 16)}</button>
+            <div>
+              <div class="hero-time-label">TIME PLAYED</div>
+              <div class="hero-time-val">Last two weeks: 42 min</div>
+              <div class="hero-time-val">Total: ${hero.hours}</div>
+            </div>
+          </div>
+        </div>
+      ` + others.map((g, i) => `
+        <div class="portrait-card" onclick="openGameDetail('${g.id}')">
+          <span class="card-tag">${i === 0 ? '2' : i === 3 ? '5' : g.last}</span>
+          <span class="portrait-title">${g.name}</span>
+        </div>
+      `).join('');
+
+      document.getElementById('play-next-row').innerHTML = PLAY_NEXT.map(name => `
+        <div class="portrait-card" onclick="showToast('Install ${name}')">
+          <span class="card-tag">Unplayed</span>
+          <span class="portrait-title">${name}</span>
+        </div>
+      `).join('');
+    }
+
+    function openGameDetail(id) {
+      const g = GAMES.find(x => x.id === id) || GAMES[1];
+      activeGame = g;
+      gameRunning = false;
+      document.getElementById('lib-home-view').classList.add('hidden');
+      document.getElementById('webview-placeholder').classList.remove('active');
+      document.getElementById('game-detail-view').classList.add('active');
+      document.getElementById('gd-title').textContent = g.name.toUpperCase();
+      document.getElementById('gd-category').textContent = g.cat;
+      document.getElementById('gd-last-played').textContent = g.last;
+      document.getElementById('gd-playtime').textContent = g.hours;
+      document.getElementById('gd-review-hrs').textContent = g.hours;
+      document.getElementById('gd-ach-summary').textContent = g.ach;
+      document.getElementById('gd-play-btn').classList.remove('running');
+      document.getElementById('gd-play-label').textContent = 'PLAY';
+      document.getElementById('review-game-name').textContent = g.name;
+      document.getElementById('ach-modal-title').textContent = `${g.name} — Achievements`;
+      document.getElementById('gd-friends-avatars').innerHTML = defaultAvatar(32, 'ingame') + defaultAvatar(32, 'online');
+      document.getElementById('gd-ach-tiles').innerHTML =
+        ['award', 'zap', 'flame', 'star-filled', 'shield', 'sparkles'].map((ic, idx) =>
+          `<div class="ach-tile ${idx > 3 ? 'locked' : ''}">${icon(ic, 16)}</div>`
+        ).join('');
+      setActiveNav('library');
+      renderSidebar(document.getElementById('sidebar-search-input').value);
+    }
+
+    function showLibraryHome() {
+      activeGame = null;
+      document.getElementById('game-detail-view').classList.remove('active');
+      document.getElementById('webview-placeholder').classList.remove('active');
+      document.getElementById('lib-home-view').classList.remove('hidden');
+      setActiveNav('library');
+      renderSidebar(document.getElementById('sidebar-search-input').value);
+    }
+
+    function openWebview(title, url) {
+      switchScreen('library');
+      document.getElementById('lib-home-view').classList.add('hidden');
+      document.getElementById('game-detail-view').classList.remove('active');
+      document.getElementById('webview-placeholder').classList.add('active');
+      document.getElementById('wv-title').textContent = title;
+      document.getElementById('wv-url').textContent = url;
+      if (title.includes('Store')) setActiveNav('store');
+      else if (title.includes('Community')) setActiveNav('community');
+      else if (title.includes('Profile')) setActiveNav('profile');
+    }
+
+    function setActiveNav(key) {
+      document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.dataset.nav === key));
+    }
+
+    function togglePlayGame() {
+      gameRunning = !gameRunning;
+      const btn = document.getElementById('gd-play-btn');
+      const lbl = document.getElementById('gd-play-label');
+      btn.classList.toggle('running', gameRunning);
+      lbl.textContent = gameRunning ? 'STOP' : 'PLAY';
+      showToast(gameRunning ? `Launching ${activeGame?.name || 'Game'} via Proton...` : 'Game stopped');
+    }
+
+    function toggleFavorite() {
+      const btn = document.getElementById('gd-fav-btn');
+      const on = btn.style.color === 'var(--accent)';
+      btn.style.color = on ? '' : 'var(--accent)';
+      showToast(on ? 'Removed from Favorites' : 'Added to Favorites');
+    }
+
+    function addGameNote() {
+      const box = document.getElementById('gd-notes-list');
+      box.innerHTML = `<div style="padding:8px;background:var(--bg-surface-alt);border-radius:var(--radius-sm);color:var(--text-primary)">Chapter 3: check lighthouse thermos before bridge.</div>`;
+      showToast('Note saved locally');
+    }
+
+    // ============================================================
+    // CONTEXT MENUS & FLOATING DROPDOWN
+    // ============================================================
+    function buildMenuHtml(items) {
+      return `<div class="ctx-menu">` + items.map((it, idx) => {
+        if (it.sep) return `<div class="ctx-sep"></div>`;
+        const left = it.dot
+          ? `<span class="ctx-dot" style="background:${it.dot}"></span>`
+          : (it.icon ? icon(it.icon, 14) : '');
+        return `<button class="ctx-item" data-midx="${idx}"><span class="ctx-item-left">${left}<span>${it.label}</span></span></button>`;
+      }).join('') + `</div>`;
+    }
+
+    function renderMenusShowcase() {
+      const titles = {
+        steam: 'Steam Menu',
+        view: 'View Menu',
+        friends: 'Friends Menu',
+        games: 'Games Menu',
+        user: 'User Status Menu',
+        'game-ctx': 'Game Context Menu',
+      };
+      document.getElementById('menus-showcase-grid').innerHTML = Object.entries(titles).map(([k, title]) => `
+        <div>
+          <div class="menu-col-title">${title}</div>
+          ${buildMenuHtml(TOP_MENUS[k])}
+        </div>
+      `).join('');
+    }
+
+    const floatingMenu = document.getElementById('floating-menu');
+    document.addEventListener('click', (e) => {
+      const trigger = e.target.closest('[data-topmenu]');
+      if (trigger) {
+        e.stopPropagation();
+        const key = trigger.dataset.topmenu;
+        const items = TOP_MENUS[key];
+        if (!items) return;
+        const rect = trigger.getBoundingClientRect();
+        floatingMenu.innerHTML = buildMenuHtml(items);
+        floatingMenu.style.top = `${rect.bottom + 4}px`;
+        floatingMenu.style.left = `${Math.min(rect.left, window.innerWidth - 230)}px`;
+        floatingMenu.classList.add('open');
+        floatingMenu.querySelectorAll('.ctx-item').forEach(btn => {
+          btn.onclick = () => {
+            floatingMenu.classList.remove('open');
+            const item = items[Number(btn.dataset.midx)];
+            if (item && item.fn) item.fn();
+          };
+        });
+        return;
+      }
+      floatingMenu.classList.remove('open');
+    });
+
+    // ============================================================
+    // NOTIFICATIONS
+    // ============================================================
+    function renderNotifications() {
+      document.getElementById('notif-list').innerHTML = NOTIFICATIONS.map(n => `
+        <div class="notif-item ${n.unread ? 'unread' : ''}" onclick="this.classList.remove('unread')">
+          <div class="notif-ico-box">${icon(n.icon, 18)}</div>
+          <div>
+            <div class="notif-title">${n.title}</div>
+            <div class="notif-desc">${n.desc}</div>
+            <div class="notif-time">${n.time}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function markAllNotifsRead() {
+      NOTIFICATIONS.forEach(n => n.unread = false);
+      renderNotifications();
+      showToast('All notifications marked as read');
+    }
+
+    // ============================================================
+    // FRIENDS & CHAT
+    // ============================================================
+    function renderFriends() {
+      const online = FRIENDS.filter(f => f.status !== 'offline');
+      const offline = FRIENDS.filter(f => f.status === 'offline');
+      const row = f => `
+        <div class="friend-row" onclick="openChatWith('${f.name}')">
+          ${defaultAvatar(32, f.status)}
+          <div>
+            <div class="friend-name ${f.status}">${f.name}</div>
+            <div class="friend-sub">${f.sub}</div>
+          </div>
+        </div>
+      `;
+      document.getElementById('friends-list-scroll').innerHTML =
+        `<div class="friend-group-label">Online (${online.length})</div>` + online.map(row).join('') +
+        `<div class="friend-group-label">Offline (${offline.length})</div>` + offline.map(row).join('');
+
+      document.getElementById('invite-friends-list').innerHTML = FRIENDS.map(f => `
+        <label class="friend-row" style="justify-content:space-between">
+          <span style="display:flex;align-items:center;gap:10px;">${defaultAvatar(28, f.status)}<span>${f.name}</span></span>
+          <input type="checkbox">
+        </label>
+      `).join('');
+    }
+
+    function openChatWith(name) {
+      let idx = CHATS.findIndex(c => c.friend === name);
+      if (idx === -1) {
+        CHATS.push({ friend: name, messages: [] });
+        idx = CHATS.length - 1;
+      }
+      activeChatIdx = idx;
+      renderChat();
+    }
+
+    function renderChat() {
+      document.getElementById('chat-tabs').innerHTML = CHATS.map((c, i) => `
+        <button class="chat-tab ${i === activeChatIdx ? 'active' : ''}" onclick="activeChatIdx=${i}; renderChat();">
+          ${defaultAvatar(20, i === 0 ? 'ingame' : 'online')}
+          <span>${c.friend}</span>
+        </button>
+      `).join('');
+
+      const chat = CHATS[activeChatIdx];
+      document.getElementById('chat-input').placeholder = `Message ${chat.friend}...`;
+      document.getElementById('chat-messages').innerHTML = chat.messages.map(m => `
+        <div class="chat-msg">
+          ${defaultAvatar(30, 'online')}
+          <div>
+            <div class="chat-msg-head">
+              <span class="chat-msg-author">${m.author === 'dasher' ? currentUsername : m.author}</span>
+              <span class="chat-msg-time">${m.time}</span>
+            </div>
+            <div class="chat-msg-text">${m.link ? `<a class="chat-link" href="#" onclick="event.preventDefault(); openWebview('Steam Link','${m.link}')">${m.link}</a>` : m.text}</div>
+          </div>
+        </div>
+      `).join('');
+
+      const emotes = ['smile', 'heart', 'flame', 'zap', 'thumbs-up', 'star-filled', 'award', 'sparkles', 'gamepad-2', 'gift', 'check', 'shield'];
+      document.getElementById('emoticon-grid').innerHTML = emotes.map(em => `
+        <button class="emoticon-cell" onclick="insertChatMessage(':${em}:'); closeChatPopovers();">${icon(em, 18)}</button>
+      `).join('');
+    }
+
+    function insertChatMessage(text) {
+      CHATS[activeChatIdx].messages.push({ author: 'dasher', time: 'Just now', text });
+      renderChat();
+    }
+
+    function sendChatInput() {
+      const inp = document.getElementById('chat-input');
+      const v = inp.value.trim();
+      if (!v) return;
+      insertChatMessage(v);
+      inp.value = '';
+    }
+
+    function sendMockUpload() {
+      const spoiler = document.getElementById('upload-spoiler-cb').checked;
+      insertChatMessage(spoiler ? '[Spoiler Image: screenshot_2026_12_15.png]' : '[Image: screenshot_2026_12_15.png]');
+      closeChatPopovers();
+    }
+
+    function closeChatPopovers() {
+      document.querySelectorAll('.chat-popover').forEach(p => p.classList.remove('open'));
+    }
+
+    function openChatPopover(id) {
+      closeChatPopovers();
+      document.getElementById(id).classList.add('open');
+    }
+
+    function toggleChatPopover(id) {
+      const el = document.getElementById(id);
+      const isOpen = el.classList.contains('open');
+      closeChatPopovers();
+      if (!isOpen) el.classList.add('open');
+    }
+
+    // ============================================================
+    // SETTINGS (Refs 05-44)
+    // ============================================================
+    let activeSettingsId = 'account';
+
+    function renderSettingsNav() {
+      document.getElementById('settings-nav-list').innerHTML = SETTINGS_SECTIONS.map(s => `
+        <button class="settings-nav-item ${s.id === activeSettingsId ? 'active' : ''}" onclick="selectSettingsSection('${s.id}')">
+          ${icon(s.icon, 16)}
+          <span>${s.label}</span>
+        </button>
+        ${s.sepAfter ? '<div class="settings-nav-sep"></div>' : ''}
+      `).join('');
+    }
+
+    function selectSettingsSection(id) {
+      activeSettingsId = id;
+      renderSettingsNav();
+      const data = SETTINGS_DATA[id];
+      const container = document.getElementById('settings-scroll');
+      if (id === 'account') {
+        container.innerHTML = `
+          <h2 class="settings-page-title">Account</h2>
+          <div class="bento-grid">
+            <div class="bento-card span-2">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">
+                <div style="display:flex;align-items:center;gap:12px;">
+                  ${defaultAvatar(48, 'online')}
+                  <div>
+                    <div style="font-size:15px;font-weight:600;color:var(--text-primary)">${currentUsername}</div>
+                    <div style="font-size:12px;color:var(--text-secondary)">dasher@example.com — Account ID 76561198000000000</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn-secondary" onclick="openModal('modal-edit-profile')">Edit Name</button>
+                  <button class="btn-primary" onclick="openWebview('Account Details', 'https://store.steampowered.com/account/')">Account Details</button>
+                </div>
+              </div>
+            </div>
+            <div class="bento-card">
+              <div class="bento-head"><span class="bento-title">Steam Guard</span><span class="bento-badge ok">Protected</span></div>
+              <div class="setting-desc">Mobile Authenticator active. QR code sign-in enabled.</div>
+              <div><button class="btn-secondary" onclick="selectSettingsSection('security')">Manage Security</button></div>
+            </div>
+            <div class="bento-card">
+              <div class="bento-head"><span class="bento-title">Client Channel</span><span class="bento-badge">GPUI Native</span></div>
+              <select class="steam-select" style="width:100%" onchange="showToast('Update channel changed')">
+                <option>vapourust Stable</option>
+                <option>vapourust Nightly</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info"><div class="setting-label">Change Password</div><div class="setting-desc">Update your Steam account password</div></div>
+            <button class="btn-secondary" onclick="openWebview('Change Password', 'https://help.steampowered.com/')">Change</button>
+          </div>
+        `;
+        return;
+      }
+      if (id === 'interface') {
+        const curTheme = document.documentElement.getAttribute('data-theme') || 'cosmic-dark';
+        container.innerHTML = `
+          <h2 class="settings-page-title">Interface</h2>
+          <div class="bento-grid">
+            <div class="bento-card span-2">
+              <div class="bento-head"><span class="bento-title">Theme (COSMIC / Qt6 / Steam)</span><span class="bento-badge">Live Preview</span></div>
+              <div class="theme-cards">
+                <button class="theme-card ${curTheme==='cosmic-dark'?'active':''}" onclick="setAppTheme('cosmic-dark'); selectSettingsSection('interface');">
+                  <div class="theme-swatch-row"><span class="theme-swatch" style="background:#1b1e23"></span><span class="theme-swatch" style="background:#272c34"></span><span class="theme-swatch" style="background:#2c98f0"></span></div>
+                  <span style="font-size:12px;font-weight:600">COSMIC Dark</span>
+                </button>
+                <button class="theme-card ${curTheme==='qt6-breeze'?'active':''}" onclick="setAppTheme('qt6-breeze'); selectSettingsSection('interface');">
+                  <div class="theme-swatch-row"><span class="theme-swatch" style="background:#202326"></span><span class="theme-swatch" style="background:#31363b"></span><span class="theme-swatch" style="background:#3daee9"></span></div>
+                  <span style="font-size:12px;font-weight:600">Qt6 Breeze</span>
+                </button>
+                <button class="theme-card ${curTheme==='steam-classic'?'active':''}" onclick="setAppTheme('steam-classic'); selectSettingsSection('interface');">
+                  <div class="theme-swatch-row"><span class="theme-swatch" style="background:#1b2838"></span><span class="theme-swatch" style="background:#2a3748"></span><span class="theme-swatch" style="background:#1a9fff"></span></div>
+                  <span style="font-size:12px;font-weight:600">Steam Classic</span>
+                </button>
+              </div>
+            </div>
+            <div class="bento-card">
+              <div class="bento-head"><span class="bento-title">Renderer</span><span class="bento-badge ok">Wayland / GPU</span></div>
+              <div class="setting-desc">GPUI Vulkan hardware acceleration active.</div>
+            </div>
+            <div class="bento-card">
+              <div class="bento-head"><span class="bento-title">Start Up Location</span></div>
+              <select class="steam-select" style="width:100%"><option>Library</option><option>Deck Mode</option><option>Store</option></select>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info"><div class="setting-label">Scale text and icons to match monitor settings (Wayland HiDPI)</div></div>
+            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info"><div class="setting-label">Run vapourust when my computer starts</div></div>
+            <button class="toggle" onclick="this.classList.toggle('on')"></button>
+          </div>
+        `;
+        return;
+      }
+      if (id === 'ingame') {
+        container.innerHTML = `
+          <h2 class="settings-page-title">In Game</h2>
+          <div class="bento-grid">
+            <div class="bento-card span-2" style="flex-direction:row;align-items:center;">
+              <div style="flex:1">
+                <div class="bento-title" style="margin-bottom:4px">In-Game FPS Counter Position</div>
+                <div class="setting-desc" style="margin-bottom:10px">Click a corner on the monitor preview to anchor the Wayland/Vulkan HUD overlay.</div>
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;">High contrast color <button class="toggle" onclick="this.classList.toggle('on')"></button></label>
+              </div>
+              <div class="fps-monitor">
+                <button class="fps-corner fps-tl active" onclick="selectFpsCorner(this)">144</button>
+                <button class="fps-corner fps-tr" onclick="selectFpsCorner(this)">144</button>
+                <button class="fps-corner fps-bl" onclick="selectFpsCorner(this)">144</button>
+                <button class="fps-corner fps-br" onclick="selectFpsCorner(this)">144</button>
+              </div>
+            </div>
+            <div class="bento-card">
+              <div class="bento-head"><span class="bento-title">Steam Overlay</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+              <div class="setting-desc">Shortcut: Shift + Tab</div>
+            </div>
+            <div class="bento-card">
+              <div class="bento-head"><span class="bento-title">Screenshots</span><span class="bento-badge">F12</span></div>
+              <div class="setting-desc">Open uploader modal after closing game.</div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+      if (data.custom === 'storage') {
+        container.innerHTML = `
+          <h2 class="settings-page-title">Storage</h2>
+          <div class="drive-pills">
+            <button class="drive-pill active" onclick="selectDrivePill(this)">
+              ${icon('hard-drive', 16)}
+              <div><div style="font-size:12.5px;font-weight:600">/home</div><div style="font-size:11px;color:var(--text-secondary)">79.6 GB FREE OF 461.8 GB</div></div>
+            </button>
+            <button class="drive-pill" onclick="selectDrivePill(this)">
+              ${icon('hard-drive', 16)}
+              <div><div style="font-size:12.5px;font-weight:600">WDB</div><div style="font-size:11px;color:var(--text-secondary)">369.9 GB FREE OF 465.7 GB</div></div>
+            </button>
+            <button class="drive-pill" onclick="selectDrivePill(this)">
+              ${icon('hard-drive', 16)}
+              <div><div style="font-size:12.5px;font-weight:600">/games</div><div style="font-size:11px;color:var(--text-secondary)">1.4 TB FREE OF 2.0 TB</div></div>
+            </button>
+            <button class="btn-secondary" onclick="openModal('modal-add-drive')">${icon('plus', 14)} Add Drive</button>
+          </div>
+          <div class="storage-meter">
+            <div class="seg-games" style="width:46%"></div>
+            <div class="seg-dlc" style="width:8%"></div>
+            <div class="seg-workshop" style="width:5%"></div>
+            <div class="seg-other" style="width:9%"></div>
+          </div>
+          <div class="storage-legend">
+            <span class="legend-item"><span class="legend-dot seg-games"></span> Games (460 GB)</span>
+            <span class="legend-item"><span class="legend-dot seg-dlc"></span> DLC (80 GB)</span>
+            <span class="legend-item"><span class="legend-dot seg-workshop"></span> Workshop (50 GB)</span>
+            <span class="legend-item"><span class="legend-dot seg-other"></span> Other (90 GB)</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <span style="font-size:12px;color:var(--text-secondary)">Installed Games (${STORAGE_GAMES.length})</span>
+            <select class="steam-select" style="min-width:150px"><option>Sort by: Size on Disk</option><option>Sort by: Name</option><option>Sort by: Last Played</option></select>
+          </div>
+          ${STORAGE_GAMES.map(g => `
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">${g.name}</div>
+                <div class="setting-desc">Last played: ${g.lastPlayed}</div>
+              </div>
+              <span style="font-size:12.5px;color:var(--text-secondary);margin-right:8px;">${g.size}</span>
+              <button class="btn-secondary" onclick="showToast('Move ${g.name} to another drive')">Move</button>
+            </div>
+          `).join('')}
+        `;
+        return;
+      }
+
+      let html = `<h2 class="settings-page-title">${data.title}</h2>`;
+      data.groups.forEach(gr => {
+        if (gr.title) html += `<div class="settings-group-title">${gr.title}</div>`;
+        gr.rows.forEach(r => {
+          let ctrl = '';
+          if (r.type === 'toggle') {
+            ctrl = `<button class="toggle ${r.on ? 'on' : ''}" onclick="this.classList.toggle('on')"></button>`;
+          } else if (r.type === 'button') {
+            const act = r.action === 'openEditProfile' ? `openModal('modal-edit-profile')` : `showToast('${r.label}: ${r.btn}')`;
+            ctrl = `<button class="btn-secondary" onclick="${act}">${r.btn}</button>`;
+          } else if (r.type === 'select') {
+            ctrl = `<select class="steam-select" onchange="showToast('${r.label} updated')">${r.options.map(o => `<option>${o}</option>`).join('')}</select>`;
+          }
+          html += `
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">${r.label}</div>
+                ${r.desc ? `<div class="setting-desc">${r.desc}</div>` : ''}
+              </div>
+              ${ctrl}
+            </div>
+          `;
+        });
+      });
+      container.innerHTML = html;
+    }
+
+    // ============================================================
+    // MODALS, SWITCHERS & HELPERS
+    // ============================================================
+    function switchScreen(id) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === `screen-${id}`));
+      document.querySelectorAll('[data-screen]').forEach(b => b.classList.toggle('active', b.dataset.screen === id));
+    }
+
+    function openModal(id) {
+      document.getElementById(id).classList.add('open');
+      if (id === 'modal-achievements') renderAchievementsList();
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    function openReviewModal(rec) {
+      setReviewRec(rec);
+      openModal('modal-review');
+    }
+
+    function setReviewRec(yes) {
+      document.getElementById('rev-yes-btn').className = yes ? 'btn-primary' : 'btn-secondary';
+      document.getElementById('rev-no-btn').className = yes ? 'btn-secondary' : 'btn-primary';
+    }
+
+    function renderAchievementsList() {
+      const q = (document.getElementById('ach-search-input')?.value || '').toLowerCase();
+      document.getElementById('ach-modal-list').innerHTML = ACHIEVEMENTS
+        .filter(a => a.name.toLowerCase().includes(q) || a.desc.toLowerCase().includes(q))
+        .map(a => `
+          <div class="ach-row">
+            <div class="ach-row-left">
+              <div class="ach-tile" style="width:40px;height:40px">${icon('award', 18)}</div>
+              <div>
+                <div style="font-size:13px;font-weight:600">${a.name}</div>
+                <div style="font-size:12px;color:var(--text-secondary)">${a.desc}</div>
+              </div>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-muted);white-space:nowrap">${a.date}</div>
+          </div>
+        `).join('');
+    }
+
+    function saveProfileName() {
+      const val = document.getElementById('edit-profile-input').value.trim();
+      if (!val) return;
+      currentUsername = val;
+      document.querySelectorAll('.js-username').forEach(el => el.textContent = val);
+      document.querySelectorAll('.js-username-upper').forEach(el => el.textContent = val.toUpperCase());
+      closeModal('modal-edit-profile');
+      renderChat();
+      showToast(`Profile name updated to ${val}`);
+    }
+
+    function setUserStatus(st) {
+      document.getElementById('user-status-label').textContent = st;
+      showToast(`Status set to ${st}`);
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('open');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('open'), 2400);
+    }
+
+    // Event bindings
+    document.querySelectorAll('[data-screen]').forEach(btn => {
+      btn.addEventListener('click', () => switchScreen(btn.dataset.screen));
+    });
+
+    function setAppTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      document.querySelectorAll('[data-theme-btn]').forEach(b => b.classList.toggle('active', b.dataset.themeBtn === theme));
+    }
+
+    function selectFpsCorner(el) {
+      el.parentElement.querySelectorAll('.fps-corner').forEach(c => c.classList.remove('active'));
+      el.classList.add('active');
+      showToast('FPS counter corner updated');
+    }
+
+    document.querySelectorAll('[data-theme-btn]').forEach(btn => {
+      btn.addEventListener('click', () => setAppTheme(btn.dataset.themeBtn));
+    });
+
+    document.getElementById('sidebar-search-input').addEventListener('input', e => renderSidebar(e.target.value));
+
+    // ============================================================
+    // DECK MODE (Refs 57-82)
+    // ============================================================
+    function selectDrivePill(el) {
+      el.parentElement.querySelectorAll('.drive-pill').forEach(p => p.classList.remove('active'));
+      el.classList.add('active');
+    }
+
+    function toggleDeckDrawer(side, force) {
+      const el = document.getElementById(side === 'left' ? 'deck-drawer-left' : 'deck-drawer-right');
+      const other = document.getElementById(side === 'left' ? 'deck-drawer-right' : 'deck-drawer-left');
+      other.classList.remove('open');
+      if (typeof force === 'boolean') el.classList.toggle('open', force);
+      else el.classList.toggle('open');
+    }
+
+    function openQam(tab) {
+      toggleDeckDrawer('right', true);
+      document.querySelectorAll('.qam-rail-btn').forEach(b => b.classList.toggle('active', b.dataset.qam === tab));
+      const panel = document.getElementById('qam-panel');
+      if (tab === 'notifs') {
+        panel.innerHTML = `<h3 style="margin-bottom:12px">Notifications</h3>` + NOTIFICATIONS.map(n => `
+          <div class="setting-row" style="padding:10px 12px">
+            <div class="setting-info">
+              <div class="setting-label">${n.title}</div>
+              <div class="setting-desc">${n.desc}</div>
+            </div>
+          </div>
+        `).join('');
+      } else if (tab === 'friends') {
+        panel.innerHTML = `<h3 style="margin-bottom:12px">Favorites</h3>` + FRIENDS.slice(0, 4).map(f => `
+          <div class="friend-row" onclick="switchScreen('friends'); openChatWith('${f.name}')">
+            ${defaultAvatar(30, f.status)}
+            <div><div class="friend-name ${f.status}">${f.name}</div><div class="friend-sub">${f.sub}</div></div>
+          </div>
+        `).join('');
+      } else if (tab === 'quick') {
+        panel.innerHTML = `
+          <h3 style="margin-bottom:12px">Quick Settings</h3>
+          <div class="setting-row"><span class="setting-label">Automatically Scale UI</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+          <div class="setting-row"><span class="setting-label">Output Volume</span><span style="color:var(--accent);font-weight:600">85%</span></div>
+        `;
+      } else {
+        panel.innerHTML = `
+          <h3 style="margin-bottom:12px">Performance</h3>
+          <div class="setting-row"><span class="setting-label">Show FPS in Corner</span><select class="steam-select" style="min-width:110px"><option>None</option><option>Top-left</option><option>Top-right</option></select></div>
+          <div class="setting-row"><span class="setting-label">FPS High Contrast</span><button class="toggle" onclick="this.classList.toggle('on')"></button></div>
+        `;
+      }
+    }
+
+    function renderDeckView(view = 'home') {
+      const body = document.getElementById('deck-body');
+      if (view === 'library') {
+        body.innerHTML = `
+          <div class="deck-pill-tabs">
+            <span class="deck-bumper">L1</span>
+            <button class="deck-pill active">ALL GAMES 835</button>
+            <button class="deck-pill">INSTALLED 16</button>
+            <button class="deck-pill">FAVORITES 35</button>
+            <button class="deck-pill">COLLECTIONS 17</button>
+            <span class="deck-bumper">R1</span>
+          </div>
+          <div class="play-next-row">
+            ${GAMES.slice(0, 12).map((g, i) => `
+              <div class="portrait-card ${i === 0 ? 'deck-card-focus' : ''}" onclick="switchScreen('library'); openGameDetail('${g.id}')">
+                <span class="card-tag">${g.installed ? 'Installed' : 'Cloud'}</span>
+                <span class="portrait-title">${g.name}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+      body.innerHTML = `
+        <div>
+          <div class="shelf-title" style="margin-bottom:12px">Recent Games</div>
+          <div class="recent-row">
+            <div class="hero-game-card deck-card-focus" onclick="switchScreen('library'); openGameDetail('picayune')">
+              <div class="hero-art"><span class="hero-art-title">PICAYUNE DREAMS</span></div>
+              <div class="hero-meta">
+                <span style="color:var(--play-green)">${icon('play-filled', 14)}</span>
+                <span class="hero-time-val">PLAYTIME: 15.8 HRS</span>
+              </div>
+            </div>
+            ${GAMES.slice(1, 6).map(g => `
+              <div class="portrait-card" onclick="switchScreen('library'); openGameDetail('${g.id}')">
+                <span class="card-tag">${g.last}</span>
+                <span class="portrait-title">${g.name}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+        <div class="deck-pill-tabs">
+          <button class="deck-pill active">WHAT'S NEW</button>
+          <button class="deck-pill" onclick="openQam('friends')">FRIENDS</button>
+          <button class="deck-pill" onclick="renderDeckView('library')">LIBRARY</button>
+        </div>
+        <div class="news-grid">
+          ${WHATS_NEW.map(n => `
+            <div class="news-card" onclick="showToast('${n.game}: ${n.title}')">
+              <div class="news-thumb"><span class="news-date">${n.date}</span></div>
+              <div class="news-body">
+                <div class="news-headline">${n.title}</div>
+                <div class="news-game">${n.game}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // Boot
+    hydrateIcons();
+    renderSidebar();
+    renderLibraryHome();
+    renderMenusShowcase();
+    renderNotifications();
+    renderFriends();
+    renderChat();
+    selectSettingsSection('account');
+    renderDeckView('home');
+  </script>
+</body>
+</html>
