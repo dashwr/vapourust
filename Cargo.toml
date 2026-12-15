@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vapourust-app",
+    "crates/vapourust-ui",
+    "crates/vapourust-webview",
+    "crates/steam-net",
+    "crates/steam-local",
+    "crates/steam-launch",
+    "crates/steam-social",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tempfile = "3"
+notify = "7"
+directories = "5"
+qrcode = "0.14"
+
+vapourust-ui = { path = "crates/vapourust-ui" }
+vapourust-webview = { path = "crates/vapourust-webview" }
+steam-net = { path = "crates/steam-net" }
+steam-local = { path = "crates/steam-local" }
+steam-launch = { path = "crates/steam-launch" }
+steam-social = { path = "crates/steam-social" }
