@@ -3510,6 +3510,7 @@ fn main() {
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
+            cx.set_app_identity("vapourust", "Vapourust");
             let has_session = load_session_marker(&paths.config_dir).is_some();
             let init_paths = paths.clone();
             let init_cfg = cfg.clone();

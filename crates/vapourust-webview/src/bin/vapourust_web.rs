@@ -177,6 +177,7 @@ fn main() {
     window.set_default_size(1160, 760);
     window.set_title(&title);
     gtk::glib::set_prgname(Some("vapourust"));
+    gtk::Window::set_default_icon_name("vapourust");
 
     let header = gtk::HeaderBar::new();
     header.set_show_close_button(true);

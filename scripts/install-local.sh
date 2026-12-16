@@ -19,7 +19,7 @@ install -m 755 target/release/vapourust-web "$BIN_DIR/vapourust-web"
 install -m 644 crates/vapourust-ui/assets/vapourust-mark.svg "$ICON_SVG_DIR/vapourust.svg"
 install -m 644 crates/vapourust-ui/assets/vapourust-mark-256.png "$PIXMAPS_DIR/vapourust.png"
 
-for s in 16 32 64 128 256; do
+for s in 16 32 64 128 256 512; do
     ICON_DIR="$HOME/.local/share/icons/hicolor/${s}x${s}/apps"
     mkdir -p "$ICON_DIR"
     install -m 644 "crates/vapourust-ui/assets/vapourust-mark-${s}.png" "$ICON_DIR/vapourust.png"
