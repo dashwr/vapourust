@@ -853,7 +853,7 @@ fn render_library_setup_step(
             .on_click(move |_, win, cx| {
                 on_launch(UiAction::LoginConfirmLibrary, win, cx);
             })
-            .child("Launch vapourust"),
+            .child("Save and Launch"),
     )
 }
 
