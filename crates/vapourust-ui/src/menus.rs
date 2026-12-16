@@ -226,6 +226,119 @@ pub fn render_menu_overlay(
     let menu_id = state.active_menu?;
     let on_close = on_action.clone();
 
+    if menu_id == MenuId::GameContext {
+        let app_id = state.context_app_id.unwrap_or(0);
+        let on_close_btn = on_action.clone();
+        let options: Vec<(&'static str, MenuAction)> = vec![
+            ("Play", MenuAction::LaunchGame(app_id)),
+            ("Add to Favorites", MenuAction::AddToFavorites(app_id)),
+            (
+                "Remove from Favorites",
+                MenuAction::RemoveFromFavorites(app_id),
+            ),
+            ("Browse Local Files", MenuAction::BrowseLocalFiles(app_id)),
+            ("Verify Game Files", MenuAction::VerifyGameFiles(app_id)),
+            ("Uninstall", MenuAction::UninstallGame(app_id)),
+        ];
+
+        let mut modal = div()
+            .id("game-options-modal")
+            .relative()
+            .w(px(360.0))
+            .rounded(px(12.0))
+            .bg(rgb(colors.bg_elevated))
+            .overflow_hidden()
+            .occlude()
+            .flex()
+            .flex_col()
+            .on_click(|_ev, _win, cx| {
+                cx.stop_propagation();
+            })
+            .child(
+                gpui::img(crate::icons::holo_sidebar_image())
+                    .absolute()
+                    .inset_0()
+                    .w_full()
+                    .h_full()
+                    .object_fit(gpui::ObjectFit::Cover),
+            )
+            .child(
+                div()
+                    .px(px(18.0))
+                    .py(px(14.0))
+                    .border_b_1()
+                    .border_color(rgb(colors.bg_surface_alt))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(colors.text_primary))
+                            .child("Game Options"),
+                    )
+                    .child(
+                        div()
+                            .id("game-options-close")
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(colors.bg_surface))
+                            .text_xs()
+                            .text_color(rgb(colors.text_secondary))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(colors.bg_surface_alt)))
+                            .on_click(move |_ev, win, cx| {
+                                cx.stop_propagation();
+                                on_close_btn(UiAction::CloseMenu, win, cx);
+                            })
+                            .child("Close"),
+                    ),
+            );
+
+        let mut list = div().p(px(10.0)).flex().flex_col().gap(px(4.0));
+        for (idx, (label, action)) in options.into_iter().enumerate() {
+            let on_opt = on_action.clone();
+            list = list.child(
+                div()
+                    .id(("game-option-row", idx))
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(colors.accent)))
+                    .on_click(move |_ev, win, cx| {
+                        cx.stop_propagation();
+                        on_opt(UiAction::ExecuteMenuAction(action.clone()), win, cx);
+                    })
+                    .text_sm()
+                    .text_color(rgb(colors.text_primary))
+                    .child(label),
+            );
+        }
+        modal = modal.child(list);
+
+        return Some(
+            div().absolute().inset_0().child(
+                div()
+                    .id("menu-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui::rgba(0x000000aa))
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(move |_ev, win, cx| {
+                        on_close(UiAction::CloseMenu, win, cx);
+                    })
+                    .child(modal),
+            ),
+        );
+    }
+
     let backdrop = div()
         .id("menu-backdrop")
         .absolute()

@@ -216,15 +216,25 @@ pub fn render_library_sidebar(
     }
 
     div()
+        .relative()
         .w(px(260.0))
         .h_full()
         .p(px(12.0))
         .bg(rgb(colors.bg_sidebar))
         .border_r_1()
         .border_color(rgb(colors.bg_surface_alt))
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(px(12.0))
+        .child(
+            gpui::img(crate::icons::holo_sidebar_image())
+                .absolute()
+                .inset_0()
+                .w_full()
+                .h_full()
+                .object_fit(gpui::ObjectFit::Cover),
+        )
         .child(home_row)
         .child(
             div()
@@ -332,6 +342,21 @@ fn render_sidebar_game_row(
         .items_center()
         .justify_between()
         .gap(px(6.0))
+        .when_some(
+            game.artwork
+                .icon
+                .clone()
+                .or_else(|| game.artwork.header.clone()),
+            |this, icon_path| {
+                this.child(
+                    gpui::img(icon_path)
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .rounded(px(3.0))
+                        .object_fit(gpui::ObjectFit::Cover),
+                )
+            },
+        )
         .child(
             div()
                 .flex_1()

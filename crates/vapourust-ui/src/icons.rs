@@ -313,6 +313,33 @@ pub fn vapourust_logo_image() -> std::sync::Arc<gpui::Image> {
     .clone()
 }
 
+/// Embedded SteamOS 3 Holo diagonal dithered gradient background.
+pub fn holo_bg_image() -> std::sync::Arc<gpui::Image> {
+    static HOLO_BG: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    HOLO_BG
+        .get_or_init(|| {
+            std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                include_bytes!("../assets/gradients/holo_bg.png").to_vec(),
+            ))
+        })
+        .clone()
+}
+
+/// Embedded SteamOS 3 Holo vertical dithered gradient for sidebars, drawers, and modals.
+pub fn holo_sidebar_image() -> std::sync::Arc<gpui::Image> {
+    static HOLO_SIDEBAR: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+        std::sync::OnceLock::new();
+    HOLO_SIDEBAR
+        .get_or_init(|| {
+            std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                include_bytes!("../assets/gradients/holo_sidebar.png").to_vec(),
+            ))
+        })
+        .clone()
+}
+
 /// Embedded Vapourust SVG mark (steering wheel + flame) for compact icon slots.
 pub fn vapourust_mark_image() -> std::sync::Arc<gpui::Image> {
     static MARK: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();

@@ -64,6 +64,8 @@ struct VapourustShell {
     local_index: Option<steam_local::library::LocalLibraryIndex>,
     steam_root: Option<std::path::PathBuf>,
     active_session: Option<steam_net::session::StoredSession>,
+    achievements_cache:
+        std::collections::HashMap<u32, Vec<vapourust_ui::views::game_detail::AchievementEntry>>,
 }
 
 impl VapourustShell {
@@ -126,6 +128,21 @@ impl VapourustShell {
         };
         let ui_sounds_enabled = settings.ui_sounds_enabled;
 
+        let is_test_mode = std::env::var_os("VAPOURUST_TEST_MODE").is_some();
+        let (friends, roster, chat) = if is_test_mode {
+            (
+                FriendsViewState::sanitized_demo(),
+                FriendsRoster::sanitized_demo(),
+                ChatEngine::sanitized_demo(),
+            )
+        } else {
+            (
+                FriendsViewState::default(),
+                FriendsRoster::default(),
+                ChatEngine::default(),
+            )
+        };
+
         Self {
             paths,
             config,
@@ -135,9 +152,9 @@ impl VapourustShell {
             game_detail: GameDetailState::default(),
             settings,
             deck_mode: DeckModeState::default(),
-            friends: FriendsViewState::sanitized_demo(),
-            roster: FriendsRoster::sanitized_demo(),
-            chat: ChatEngine::sanitized_demo(),
+            friends,
+            roster,
+            chat,
             login: LoginViewState {
                 username: saved_account
                     .clone()
@@ -165,6 +182,7 @@ impl VapourustShell {
             local_index,
             steam_root,
             active_session,
+            achievements_cache: std::collections::HashMap::new(),
         }
     }
 
@@ -298,6 +316,7 @@ impl VapourustShell {
                                     } else {
                                         vapourust_ui::views::friends::FriendStatus::Offline
                                     },
+                                    steam_id: f.steam_id,
                                 })
                                 .collect();
                         }
@@ -335,6 +354,199 @@ impl VapourustShell {
                                     artwork,
                                 });
                             }
+                        }
+                        shell.library.games.sort_by(|a, b| {
+                            b.installed
+                                .cmp(&a.installed)
+                                .then_with(|| {
+                                    b.playtime_hours
+                                        .partial_cmp(&a.playtime_hours)
+                                        .unwrap_or(std::cmp::Ordering::Equal)
+                                })
+                                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                        });
+                        shell.fetch_home_news_and_artwork(cx);
+                        cx.notify();
+                    });
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn fetch_home_news_and_artwork(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os("VAPOURUST_TEST_MODE").is_some() {
+            return;
+        }
+        let cache_dir = self.paths.cache_dir.clone();
+        let steam_root = self.steam_root.clone();
+        let top_games: Vec<(u32, String, Option<std::path::PathBuf>)> = self
+            .library
+            .games
+            .iter()
+            .take(8)
+            .map(|g| (g.app_id, g.name.clone(), g.artwork.header.clone()))
+            .collect();
+        let missing_art: Vec<u32> = self
+            .library
+            .games
+            .iter()
+            .filter(|g| g.artwork.cover_600x900.is_none() || g.artwork.header.is_none())
+            .take(24)
+            .map(|g| g.app_id)
+            .collect();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let mut news_raw: Vec<(u64, vapourust_ui::views::deck_mode::NewsCardItem)> = Vec::new();
+            for (app_id, game_name, header_image) in top_games {
+                if let Ok(items) = steam_net::api::fetch_news_for_app_live(app_id, 2) {
+                    for item in items {
+                        let age_secs = now_unix.saturating_sub(item.date);
+                        let date_label = if age_secs < 86_400 {
+                            "Today".to_string()
+                        } else if age_secs < 172_800 {
+                            "Yesterday".to_string()
+                        } else {
+                            format!("{} days ago", age_secs / 86_400)
+                        };
+                        let clean: String = item
+                            .contents
+                            .replace(['\r', '\n'], " ")
+                            .chars()
+                            .take(140)
+                            .collect();
+                        news_raw.push((
+                            item.date,
+                            vapourust_ui::views::deck_mode::NewsCardItem {
+                                app_id,
+                                game_name: game_name.clone(),
+                                title: item.title,
+                                snippet: clean,
+                                date_label,
+                                url: item.url,
+                                header_image: header_image.clone(),
+                            },
+                        ));
+                    }
+                }
+            }
+            news_raw.sort_by_key(|a| std::cmp::Reverse(a.0));
+            let news: Vec<_> = news_raw.into_iter().take(9).map(|(_, n)| n).collect();
+
+            let mut updated_art = false;
+            for app_id in missing_art {
+                let app_cache = cache_dir.join("artwork").join(app_id.to_string());
+                let _ = std::fs::create_dir_all(&app_cache);
+                for (file_name, url_suffix) in [
+                    ("library_600x900.jpg", "library_600x900.jpg"),
+                    ("header.jpg", "header.jpg"),
+                ] {
+                    let dest = app_cache.join(file_name);
+                    if dest.is_file() {
+                        continue;
+                    }
+                    let url = format!(
+                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/{url_suffix}"
+                    );
+                    if std::process::Command::new("curl")
+                        .args(["-fsSL", "--max-time", "5", "-o"])
+                        .arg(&dest)
+                        .arg(&url)
+                        .status()
+                        .is_ok_and(|s| s.success())
+                        && dest.is_file()
+                    {
+                        updated_art = true;
+                    }
+                }
+            }
+            let _ = tx.send((news, updated_art, steam_root, cache_dir));
+        });
+
+        cx.spawn(async move |this, cx| {
+            for _ in 0..80 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                if let Ok((news, updated_art, steam_root, cache_dir)) = rx.try_recv() {
+                    let _ = this.update(cx, |shell, cx| {
+                        if !news.is_empty() {
+                            shell.deck_mode.news_items = news;
+                        }
+                        if updated_art {
+                            for g in &mut shell.library.games {
+                                g.artwork = vapourust_ui::artwork::resolve_game_artwork_with_cache(
+                                    steam_root.as_deref(),
+                                    &cache_dir,
+                                    g.app_id,
+                                );
+                            }
+                        }
+                        cx.notify();
+                    });
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn fetch_achievements_for_app(&mut self, app_id: u32, cx: &mut Context<Self>) {
+        if std::env::var_os("VAPOURUST_TEST_MODE").is_some() {
+            return;
+        }
+        if let Some(cached) = self.achievements_cache.get(&app_id) {
+            self.game_detail.achievements = cached.clone();
+            self.game_detail.achievements_loading = false;
+            return;
+        }
+        let Some(session) = self.active_session.as_ref() else {
+            return;
+        };
+        let Some(access_token) = session.access_token.clone() else {
+            return;
+        };
+        let steam_id = session.steam_id;
+        self.game_detail.achievements_loading = true;
+        self.game_detail.achievements.clear();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let progress =
+                steam_net::api::fetch_player_achievements_live(&access_token, steam_id, app_id)
+                    .unwrap_or_default();
+            let mut list = Vec::new();
+            if progress.total > 0 {
+                list.push(vapourust_ui::views::game_detail::AchievementEntry {
+                    name: format!(
+                        "{} / {} achievements unlocked",
+                        progress.unlocked, progress.total
+                    ),
+                    achieved: progress.unlocked > 0,
+                });
+            }
+            let _ = tx.send(list);
+        });
+
+        cx.spawn(async move |this, cx| {
+            for _ in 0..40 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                if let Ok(list) = rx.try_recv() {
+                    let _ = this.update(cx, |shell, cx| {
+                        shell.achievements_cache.insert(app_id, list.clone());
+                        if shell.library.selected_app_id == Some(app_id)
+                            || shell.deck_mode.selected_app_id == Some(app_id)
+                        {
+                            shell.game_detail.achievements = list;
+                            shell.game_detail.achievements_loading = false;
                         }
                         cx.notify();
                     });
@@ -386,32 +598,26 @@ impl VapourustShell {
         ));
     }
 
-    fn open_web_window(&self, title: String, url: String, cx: &mut Context<Self>) {
-        let mut router = webview_router::WebViewRouter::default();
-        router.open_url(&url);
-        let colors = self.effective_colors();
-        let bounds = Bounds::centered(None, size(px(1100.0), px(740.0)), cx);
-        let title_for_bar = title.clone();
-        std::mem::drop(cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_decorations: Some(gpui::WindowDecorations::Client),
-                titlebar: Some(gpui::TitlebarOptions {
-                    title: Some(title.into()),
-                    appears_transparent: true,
-                    ..Default::default()
-                }),
-                app_id: Some("vapourust".to_string()),
-                ..Default::default()
-            },
-            move |_, cx| {
-                cx.new(|_| WebWindow {
-                    title: title_for_bar,
-                    router,
-                    colors,
-                })
-            },
-        ));
+    fn open_web_window(&self, title: String, url: String, _cx: &mut Context<Self>) {
+        let exe_sibling = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("vapourust-web")))
+            .filter(|p| p.is_file());
+        let mut cmd = if let Some(bin) = exe_sibling {
+            std::process::Command::new(bin)
+        } else {
+            std::process::Command::new("vapourust-web")
+        };
+        cmd.arg("--url").arg(&url).arg("--title").arg(&title);
+        if let Some(session) = &self.active_session {
+            cmd.env("VAPOURUST_WEB_STEAM_ID", session.steam_id.to_string());
+            if let Some(token) = &session.access_token {
+                cmd.env("VAPOURUST_WEB_ACCESS_TOKEN", token);
+            }
+        }
+        if cmd.spawn().is_err() {
+            let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+        }
     }
 
     #[allow(dead_code)]
@@ -701,6 +907,9 @@ impl VapourustShell {
                 self.deck_mode.selected_app_id = app_id;
                 self.game_detail.show_review_modal = false;
                 self.game_detail.show_achievements_modal = false;
+                if let Some(id) = app_id {
+                    self.fetch_achievements_for_app(id, cx);
+                }
             }
             UiAction::SetLibraryFilter(filter) => {
                 self.sound.play(UiSound::Nav);
@@ -752,6 +961,15 @@ impl VapourustShell {
                     UiSound::Back
                 });
                 self.game_detail.show_achievements_modal = open;
+                if open {
+                    if let Some(id) = self
+                        .deck_mode
+                        .selected_app_id
+                        .or(self.library.selected_app_id)
+                    {
+                        self.fetch_achievements_for_app(id, cx);
+                    }
+                }
                 if open {
                     self.game_detail.show_review_modal = false;
                 }
@@ -851,16 +1069,7 @@ impl VapourustShell {
             UiAction::OpenExternalWeb(url) => {
                 self.sound.play(UiSound::Confirm);
                 if std::env::var("VAPOURUST_TEST_MODE").as_deref() != Ok("1") {
-                    let profile_dir = self.webview.host.config().profile_dir.clone();
-                    match vapourust_webview::host::spawn_lightweight_browser(&url, &profile_dir) {
-                        Ok(_) => {
-                            self.status_toast = Some(format!("Opened {url} in Chromium app mode"));
-                        }
-                        Err(err) => {
-                            self.notice =
-                                Some(("Browser Launch Failed".to_string(), err.to_string()));
-                        }
-                    }
+                    self.open_web_window("Steam Web".to_string(), url, cx);
                 }
             }
             UiAction::LoginUseLocalSteamAccount => {
@@ -1665,6 +1874,7 @@ impl Render for FriendsWindow {
     }
 }
 
+#[allow(dead_code)]
 struct WebWindow {
     title: String,
     router: webview_router::WebViewRouter,
