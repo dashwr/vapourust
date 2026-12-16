@@ -10,13 +10,23 @@ CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" cargo build --release -p vapourust-app
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/.local/share/applications"
 ICON_SVG_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
-ICON_64_DIR="$HOME/.local/share/icons/hicolor/64x64/apps"
+PIXMAPS_DIR="$HOME/.local/share/pixmaps"
 
-mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_SVG_DIR" "$ICON_64_DIR"
+mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_SVG_DIR" "$PIXMAPS_DIR"
 
 install -m 755 target/release/vapourust-app "$BIN_DIR/vapourust"
 install -m 644 crates/vapourust-ui/assets/vapourust-mark.svg "$ICON_SVG_DIR/vapourust.svg"
-install -m 644 crates/vapourust-ui/assets/vapourust-mark-64.png "$ICON_64_DIR/vapourust.png"
+install -m 644 crates/vapourust-ui/assets/vapourust-mark-256.png "$PIXMAPS_DIR/vapourust.png"
+
+for s in 16 32 64 128 256; do
+    ICON_DIR="$HOME/.local/share/icons/hicolor/${s}x${s}/apps"
+    mkdir -p "$ICON_DIR"
+    install -m 644 "crates/vapourust-ui/assets/vapourust-mark-${s}.png" "$ICON_DIR/vapourust.png"
+done
+
+if command -v gio >/dev/null 2>&1; then
+    gio set "$BIN_DIR/vapourust" metadata::custom-icon "file://$ICON_SVG_DIR/vapourust.svg" || true
+fi
 
 cat > "$APP_DIR/vapourust.desktop" <<EOF
 [Desktop Entry]

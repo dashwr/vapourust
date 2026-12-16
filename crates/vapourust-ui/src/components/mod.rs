@@ -490,8 +490,8 @@ pub fn render_window_titlebar(
                 .gap(px(8.0))
                 .child(
                     gpui::img(crate::icons::vapourust_mark_image())
-                        .w(px(16.0))
-                        .h(px(16.0))
+                        .w(px(18.0))
+                        .h(px(18.0))
                         .object_fit(gpui::ObjectFit::Contain),
                 )
                 .child(
