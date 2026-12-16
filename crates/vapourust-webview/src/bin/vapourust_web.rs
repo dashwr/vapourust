@@ -9,9 +9,9 @@ use vapourust_webview::session_bridge::{
     build_session_cookies, parse_steam_uri, SteamUri, STEAM_CLIENT_USER_AGENT,
 };
 use webkit2gtk::{
-    CookieManagerExt, CookiePersistentStorage, NavigationPolicyDecision,
-    NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType, SettingsExt, URIRequestExt,
-    WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManager,
+    CacheModel, CookieManagerExt, CookiePersistentStorage, HardwareAccelerationPolicy,
+    NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType,
+    SettingsExt, URIRequestExt, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManager,
 };
 
 fn parse_args() -> (String, String) {
@@ -76,6 +76,7 @@ fn enqueue_steam_uri(raw: &str) {
         .open(path)
     {
         let _ = writeln!(file, "{raw}");
+        let _ = file.flush();
     }
 }
 
@@ -144,6 +145,9 @@ fn main() {
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        std::env::set_var("GDK_BACKEND", "x11,wayland");
+    }
 
     let (url, title) = parse_args();
     if gtk::init().is_err() {
@@ -153,9 +157,12 @@ fn main() {
 
     let css = gtk::CssProvider::new();
     let _ = css.load_from_data(
-        b"headerbar { background: #181a1f; color: #e6e8ee; border-bottom: 1px solid #22262e; min-height: 38px; }
-          headerbar button { background: #22262e; color: #e6e8ee; border: none; border-radius: 6px; padding: 4px 8px; }
+        b"headerbar { background: #181a1f; color: #e6e8ee; border-bottom: 1px solid #22262e; min-height: 42px; padding: 4px 8px; }
+          headerbar button { background: #22262e; color: #e6e8ee; border: none; border-radius: 6px; padding: 4px 8px; min-height: 28px; }
           headerbar button:hover { background: #2d3340; }
+          headerbar button:disabled { opacity: 0.4; }
+          headerbar entry { background: #111318; color: #e6e8ee; border: 1px solid #2d3340; border-radius: 6px; padding: 4px 10px; min-height: 28px; caret-color: #66c0f4; }
+          headerbar entry:focus { border-color: #1a9fff; }
           window { background: #181a1f; }",
     );
     if let Some(screen) = gtk::gdk::Screen::default() {
@@ -174,14 +181,41 @@ fn main() {
     let header = gtk::HeaderBar::new();
     header.set_show_close_button(true);
     header.set_title(Some(&title));
-    header.set_subtitle(Some(&url));
 
-    let back_btn = gtk::Button::with_label("<");
-    let fwd_btn = gtk::Button::with_label(">");
-    let reload_btn = gtk::Button::with_label("R");
+    let back_btn = gtk::Button::new();
+    back_btn.set_image(Some(&gtk::Image::from_icon_name(
+        Some("go-previous-symbolic"),
+        gtk::IconSize::SmallToolbar,
+    )));
+    back_btn.set_tooltip_text(Some("Back"));
+
+    let fwd_btn = gtk::Button::new();
+    fwd_btn.set_image(Some(&gtk::Image::from_icon_name(
+        Some("go-next-symbolic"),
+        gtk::IconSize::SmallToolbar,
+    )));
+    fwd_btn.set_tooltip_text(Some("Forward"));
+
+    let reload_btn = gtk::Button::new();
+    reload_btn.set_image(Some(&gtk::Image::from_icon_name(
+        Some("view-refresh-symbolic"),
+        gtk::IconSize::SmallToolbar,
+    )));
+    reload_btn.set_tooltip_text(Some("Reload"));
+
+    let url_entry = gtk::Entry::new();
+    url_entry.set_text(&url);
+    url_entry.set_width_chars(54);
+    url_entry.set_hexpand(true);
+    url_entry.set_icon_from_icon_name(
+        gtk::EntryIconPosition::Primary,
+        Some("system-search-symbolic"),
+    );
+
     header.pack_start(&back_btn);
     header.pack_start(&fwd_btn);
     header.pack_start(&reload_btn);
+    header.set_custom_title(Some(&url_entry));
     window.set_titlebar(Some(&header));
 
     let profile = web_profile_dir();
@@ -192,6 +226,7 @@ fn main() {
         .base_cache_directory(&data_dir)
         .build();
     let context = WebContext::with_website_data_manager(&mgr);
+    context.set_cache_model(CacheModel::WebBrowser);
     inject_steam_cookies(&context, &profile);
 
     let webview = WebView::with_context(&context);
@@ -199,6 +234,10 @@ fn main() {
         settings.set_user_agent(Some(STEAM_CLIENT_USER_AGENT));
         settings.set_enable_javascript(true);
         settings.set_enable_webgl(true);
+        settings.set_enable_smooth_scrolling(true);
+        settings.set_enable_page_cache(true);
+        settings.set_enable_dns_prefetching(true);
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
         settings.set_javascript_can_open_windows_automatically(true);
     }
 
@@ -209,18 +248,40 @@ fn main() {
     let wv_rel = webview.clone();
     reload_btn.connect_clicked(move |_| wv_rel.reload());
 
-    let hdr_clone = header.clone();
-    webview.connect_uri_notify(move |wv| {
-        if let Some(uri) = wv.uri() {
-            hdr_clone.set_subtitle(Some(uri.as_str()));
+    let wv_url = webview.clone();
+    url_entry.connect_activate(move |entry| {
+        let raw = entry.text();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if trimmed.starts_with("steam://") {
+            handle_steam_uri_in_webview(&wv_url, trimmed);
+        } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            wv_url.load_uri(trimmed);
+        } else {
+            wv_url.load_uri(&format!("https://{trimmed}"));
         }
     });
 
-    let hdr_title = header.clone();
+    let entry_clone = url_entry.clone();
+    let back_clone = back_btn.clone();
+    let fwd_clone = fwd_btn.clone();
+    webview.connect_uri_notify(move |wv| {
+        if let Some(uri) = wv.uri() {
+            if !entry_clone.has_focus() {
+                entry_clone.set_text(uri.as_str());
+            }
+        }
+        back_clone.set_sensitive(wv.can_go_back());
+        fwd_clone.set_sensitive(wv.can_go_forward());
+    });
+
+    let win_title = window.clone();
     webview.connect_title_notify(move |wv| {
         if let Some(t) = wv.title() {
             if !t.is_empty() {
-                hdr_title.set_title(Some(t.as_str()));
+                win_title.set_title(t.as_str());
             }
         }
     });
@@ -261,14 +322,14 @@ fn main() {
     });
 
     let reloaded_once = Rc::new(Cell::new(false));
-    let hdr_term = header.clone();
+    let entry_term = url_entry.clone();
     webview.connect_web_process_terminated(move |wv, _| {
         if !reloaded_once.get() {
             reloaded_once.set(true);
-            hdr_term.set_subtitle(Some("Web process terminated — reloading..."));
+            entry_term.set_placeholder_text(Some("Web process terminated — reloading..."));
             wv.reload();
         } else {
-            hdr_term.set_subtitle(Some("Web process terminated."));
+            entry_term.set_placeholder_text(Some("Web process terminated."));
         }
     });
 
