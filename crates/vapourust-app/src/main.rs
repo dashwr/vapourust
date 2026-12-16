@@ -63,6 +63,7 @@ struct VapourustShell {
     cloud_conflict: Option<vapourust_ui::views::storage_bind::CloudConflictModalState>,
     local_index: Option<steam_local::library::LocalLibraryIndex>,
     steam_root: Option<std::path::PathBuf>,
+    active_session: Option<steam_net::session::StoredSession>,
 }
 
 impl VapourustShell {
@@ -75,6 +76,15 @@ impl VapourustShell {
             .map(steam_local::library::LocalLibraryIndex::scan);
         let detected_account = detect_local_steam_account(steam_root.as_deref());
         let saved_account = load_session_marker(&paths.config_dir);
+        let active_session = if std::env::var_os("VAPOURUST_TEST_MODE").is_none() {
+            saved_account.as_deref().and_then(|acc| {
+                steam_net::session::default_session_store()
+                    .ok()
+                    .and_then(|store| store.load(acc).ok().flatten())
+            })
+        } else {
+            None
+        };
         let initial_user_status = if saved_account.is_some() {
             "Online".to_string()
         } else {
@@ -154,6 +164,7 @@ impl VapourustShell {
             cloud_conflict: None,
             local_index,
             steam_root,
+            active_session,
         }
     }
 
@@ -167,6 +178,171 @@ impl VapourustShell {
 
     fn has_controller(&self) -> bool {
         self.controller_connected || self.settings.preview_controller_glyphs
+    }
+
+    fn sync_steam_account(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os("VAPOURUST_TEST_MODE").is_some() {
+            return;
+        }
+        let Some(mut session) = self.active_session.clone() else {
+            return;
+        };
+        if session.refresh_token.is_empty() || session.steam_id == 0 {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let needs_refresh = session
+                .access_token
+                .as_deref()
+                .map(|t| steam_net::session::is_jwt_expired(t, now_unix))
+                .unwrap_or(true);
+            if needs_refresh {
+                if let Ok((new_access, new_refresh)) =
+                    steam_net::auth_qr::generate_access_token_live(
+                        &session.refresh_token,
+                        session.steam_id,
+                    )
+                {
+                    session.access_token = Some(new_access);
+                    if let Some(rt) = new_refresh {
+                        session.refresh_token = rt;
+                    }
+                    if let Ok(store) = steam_net::session::default_session_store() {
+                        let _ = store.save(&session);
+                    }
+                }
+            }
+            let Some(access_token) = session.access_token.as_deref() else {
+                return;
+            };
+            let own_summary =
+                steam_net::api::fetch_player_summaries_live(access_token, &[session.steam_id])
+                    .ok()
+                    .and_then(|v| v.into_iter().next());
+
+            let friend_ids = steam_net::api::fetch_friend_ids_live(access_token, session.steam_id)
+                .unwrap_or_default();
+            let friend_summaries = if friend_ids.is_empty() {
+                Vec::new()
+            } else {
+                steam_net::api::fetch_player_summaries_live(access_token, &friend_ids)
+                    .unwrap_or_default()
+            };
+            let owned_games =
+                steam_net::api::fetch_owned_games_live(access_token, session.steam_id)
+                    .unwrap_or_default();
+            let recent_games =
+                steam_net::api::fetch_recent_games_live(access_token, session.steam_id)
+                    .unwrap_or_default();
+
+            let _ = tx.send((
+                session,
+                own_summary,
+                friend_summaries,
+                owned_games,
+                recent_games,
+            ));
+        });
+
+        cx.spawn(async move |this, cx| {
+            for _ in 0..120 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                if let Ok((
+                    updated_session,
+                    own_summary,
+                    mut friend_summaries,
+                    owned_games,
+                    recent_games,
+                )) = rx.try_recv()
+                {
+                    let _ = this.update(cx, |shell, cx| {
+                        shell.active_session = Some(updated_session);
+                        if let Some(me) = own_summary {
+                            shell.login.username = me.persona_name;
+                            shell.user_status = if me.game_extra_info.is_some() {
+                                "In-Game".to_string()
+                            } else if me.persona_state > 0 {
+                                "Online".to_string()
+                            } else {
+                                "Offline".to_string()
+                            };
+                        }
+                        if !friend_summaries.is_empty() {
+                            friend_summaries.sort_by_key(|f| {
+                                let tier = if f.game_extra_info.is_some() {
+                                    0
+                                } else if f.persona_state > 0 {
+                                    1
+                                } else {
+                                    2
+                                };
+                                (tier, f.persona_name.to_lowercase())
+                            });
+                            shell.friends.friends = friend_summaries
+                                .iter()
+                                .map(|f| vapourust_ui::views::friends::FriendEntry {
+                                    name: f.persona_name.clone(),
+                                    status: if let Some(game) = &f.game_extra_info {
+                                        vapourust_ui::views::friends::FriendStatus::InGame(
+                                            game.clone(),
+                                        )
+                                    } else if f.persona_state > 0 {
+                                        vapourust_ui::views::friends::FriendStatus::Online
+                                    } else {
+                                        vapourust_ui::views::friends::FriendStatus::Offline
+                                    },
+                                })
+                                .collect();
+                        }
+                        for og in owned_games.into_iter().chain(recent_games) {
+                            if is_steam_tool(og.app_id, &og.name) {
+                                continue;
+                            }
+                            let hours = og.playtime_forever_mins as f32 / 60.0;
+                            if let Some(existing) = shell
+                                .library
+                                .games
+                                .iter_mut()
+                                .find(|g| g.app_id == og.app_id)
+                            {
+                                existing.playtime_hours = hours;
+                                if og.rtime_last_played > 0 {
+                                    existing.last_played = "Recently".to_string();
+                                }
+                            } else if !og.name.is_empty() {
+                                let artwork =
+                                    resolve_game_artwork(shell.steam_root.as_deref(), og.app_id);
+                                shell.library.games.push(GameItem {
+                                    app_id: og.app_id,
+                                    name: og.name,
+                                    installed: false,
+                                    favorite: false,
+                                    size_label: "Not installed".to_string(),
+                                    playtime_hours: hours,
+                                    last_played: if og.rtime_last_played > 0 {
+                                        "Recently".to_string()
+                                    } else {
+                                        "Never".to_string()
+                                    },
+                                    collection: "Owned".to_string(),
+                                    artwork,
+                                });
+                            }
+                        }
+                        cx.notify();
+                    });
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn push_deck_page(&mut self, next: DeckPage) {
@@ -710,6 +886,11 @@ impl VapourustShell {
             | UiAction::LoginAddLibraryFolder => {}
             UiAction::LoginSignOut => {
                 self.sound.play(UiSound::Nav);
+                if let Some(session) = self.active_session.take() {
+                    if let Ok(store) = steam_net::session::default_session_store() {
+                        let _ = store.revoke(&session.account_name);
+                    }
+                }
                 let _ = std::fs::remove_file(self.paths.config_dir.join("session.toml"));
                 self.user_status = "Offline".to_string();
                 self.show_login = true;
@@ -977,6 +1158,7 @@ fn load_local_library_or_demo(
             let mut games: Vec<GameItem> = index
                 .games
                 .into_iter()
+                .filter(|g| !is_steam_tool(g.app_id, &g.name))
                 .map(|g| GameItem {
                     app_id: g.app_id,
                     name: g.name,
@@ -1523,7 +1705,7 @@ struct LoginWindow {
     sound: SoundPlayer,
     qr_session_seq: u64,
     pending_cred_auth: Option<(u64, String, u64, u32)>,
-    authenticated_account: Option<String>,
+    authenticated_session: Option<steam_net::session::StoredSession>,
     focus_handle: gpui::FocusHandle,
 }
 
@@ -1588,7 +1770,7 @@ impl LoginWindow {
             sound: SoundPlayer::with_steam_root(true, steam_root),
             qr_session_seq: 0,
             pending_cred_auth: None,
-            authenticated_account: None,
+            authenticated_session: None,
             focus_handle,
         }
     }
@@ -1665,11 +1847,22 @@ impl LoginWindow {
                             });
                         }
                     }
-                    if let (Some(account), Some(_refresh)) = (poll.account_name, poll.refresh_token)
+                    if let (Some(account), Some(refresh)) = (poll.account_name, poll.refresh_token)
                     {
+                        let steam_id = steam_net::session::decode_jwt_claims(&refresh)
+                            .map(|(id, _)| id)
+                            .unwrap_or(0);
+                        let access_token = poll.access_token;
                         let _ = this.update(cx, |win, cx| {
                             if win.qr_session_seq == seq {
-                                win.authenticated_account = Some(account.clone());
+                                win.authenticated_session =
+                                    Some(steam_net::session::StoredSession {
+                                        account_name: account.clone(),
+                                        steam_id,
+                                        refresh_token: refresh,
+                                        access_token,
+                                        remember_me: win.login.remember_me,
+                                    });
                                 win.login.username = account;
                                 win.login.step = LoginStep::LibrarySetup;
                                 win.login.status_text.clear();
@@ -1880,12 +2073,24 @@ impl LoginWindow {
                                                 })
                                                 .await
                                             {
-                                                if let (Some(acc), Some(_tok)) =
+                                                if let (Some(acc), Some(tok)) =
                                                     (poll.account_name, poll.refresh_token)
                                                 {
+                                                    let sid =
+                                                        steam_net::session::decode_jwt_claims(&tok)
+                                                            .map(|(id, _)| id)
+                                                            .unwrap_or(challenge.steam_id);
+                                                    let access_token = poll.access_token;
                                                     let _ = this.update(cx, |win, cx| {
-                                                        win.authenticated_account =
-                                                            Some(acc.clone());
+                                                        win.authenticated_session = Some(
+                                                            steam_net::session::StoredSession {
+                                                                account_name: acc.clone(),
+                                                                steam_id: sid,
+                                                                refresh_token: tok,
+                                                                access_token,
+                                                                remember_me: win.login.remember_me,
+                                                            },
+                                                        );
                                                         win.login.username = acc;
                                                         win.login.step = LoginStep::LibrarySetup;
                                                         win.login.error_text = None;
@@ -1916,7 +2121,20 @@ impl LoginWindow {
                                                 let acc = p
                                                     .account_name
                                                     .unwrap_or_else(|| win.login.username.clone());
-                                                win.authenticated_account = Some(acc.clone());
+                                                let tok = p.refresh_token.unwrap_or_default();
+                                                let sid =
+                                                    steam_net::session::decode_jwt_claims(&tok)
+                                                        .map(|(id, _)| id)
+                                                        .unwrap_or(challenge.steam_id);
+                                                win.authenticated_session = Some(
+                                                    steam_net::session::StoredSession {
+                                                        account_name: acc.clone(),
+                                                        steam_id: sid,
+                                                        refresh_token: tok,
+                                                        access_token: p.access_token,
+                                                        remember_me: win.login.remember_me,
+                                                    },
+                                                );
                                                 win.login.username = acc;
                                                 win.login.step = LoginStep::LibrarySetup;
                                             } else {
@@ -1984,7 +2202,18 @@ impl LoginWindow {
                                             let acc = poll
                                                 .account_name
                                                 .unwrap_or_else(|| win.login.username.clone());
-                                            win.authenticated_account = Some(acc.clone());
+                                            let tok = poll.refresh_token.unwrap_or_default();
+                                            let sid = steam_net::session::decode_jwt_claims(&tok)
+                                                .map(|(id, _)| id)
+                                                .unwrap_or(steam_id);
+                                            win.authenticated_session =
+                                                Some(steam_net::session::StoredSession {
+                                                    account_name: acc.clone(),
+                                                    steam_id: sid,
+                                                    refresh_token: tok,
+                                                    access_token: poll.access_token,
+                                                    remember_me: win.login.remember_me,
+                                                });
                                             win.login.username = acc;
                                             win.login.step = LoginStep::LibrarySetup;
                                         }
@@ -2015,7 +2244,13 @@ impl LoginWindow {
                 self.sound.play(UiSound::Confirm);
                 if let Some(account) = self.login.detected_steam_account.clone() {
                     self.login.username = account.clone();
-                    self.authenticated_account = Some(account);
+                    self.authenticated_session = Some(steam_net::session::StoredSession {
+                        account_name: account,
+                        steam_id: 0,
+                        refresh_token: String::new(),
+                        access_token: None,
+                        remember_me: self.login.remember_me,
+                    });
                     self.login.step = LoginStep::LibrarySetup;
                     self.resize_for_state(window);
                 }
@@ -2029,8 +2264,11 @@ impl LoginWindow {
             }
             UiAction::LoginConfirmLibrary => {
                 self.sound.play(UiSound::Confirm);
-                if let Some(account) = self.authenticated_account.as_deref() {
-                    persist_session_marker(&self.paths.config_dir, account);
+                if let Some(session) = self.authenticated_session.as_ref() {
+                    if let Ok(store) = steam_net::session::default_session_store() {
+                        let _ = store.save(session);
+                    }
+                    persist_session_marker(&self.paths.config_dir, &session.account_name);
                 }
                 let init_paths = self.paths.clone();
                 let init_cfg = self.config.clone();
@@ -2050,7 +2288,13 @@ impl LoginWindow {
                                 app_id: Some("vapourust".to_string()),
                                 ..Default::default()
                             },
-                            move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
+                            move |_, cx| {
+                                cx.new(|cx| {
+                                    let mut shell = VapourustShell::new(init_paths, init_cfg);
+                                    shell.sync_steam_account(cx);
+                                    shell
+                                })
+                            },
                         )
                         .await
                         .is_ok()

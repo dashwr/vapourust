@@ -30,6 +30,7 @@ tempfile = "3"
 notify = "7"
 directories = "5"
 qrcode = "0.14"
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 vapourust-ui = { path = "crates/vapourust-ui" }
 vapourust-webview = { path = "crates/vapourust-webview" }
