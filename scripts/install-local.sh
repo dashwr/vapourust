@@ -4,8 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "=== building vapourust-app (release) ==="
-CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" cargo build --release -p vapourust-app
+echo "=== building vapourust-app and vapourust-webview (release) ==="
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" cargo build --release -p vapourust-app -p vapourust-webview --bin vapourust-web
 
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/.local/share/applications"
@@ -15,6 +15,7 @@ PIXMAPS_DIR="$HOME/.local/share/pixmaps"
 mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_SVG_DIR" "$PIXMAPS_DIR"
 
 install -m 755 target/release/vapourust-app "$BIN_DIR/vapourust"
+install -m 755 target/release/vapourust-web "$BIN_DIR/vapourust-web"
 install -m 644 crates/vapourust-ui/assets/vapourust-mark.svg "$ICON_SVG_DIR/vapourust.svg"
 install -m 644 crates/vapourust-ui/assets/vapourust-mark-256.png "$PIXMAPS_DIR/vapourust.png"
 

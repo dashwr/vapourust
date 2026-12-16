@@ -9,10 +9,53 @@ pub struct GameArtwork {
     pub hero: Option<PathBuf>,
     pub logo: Option<PathBuf>,
     pub header: Option<PathBuf>,
+    pub icon: Option<PathBuf>,
 }
 
 fn first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|path| path.is_file()).cloned()
+}
+
+fn is_hex_40_jpg(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".jpg") else {
+        return false;
+    };
+    stem.len() == 40 && stem.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn collect_subdirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+fn find_icon_in_app_dir(app_dir: &Path) -> Option<PathBuf> {
+    let direct = app_dir.join("icon.jpg");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let Ok(entries) = std::fs::read_dir(app_dir) else {
+        return None;
+    };
+    let mut hex_jpgs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_hex_40_jpg)
+        })
+        .collect();
+    hex_jpgs.sort();
+    hex_jpgs.into_iter().next()
 }
 
 /// Resolves local artwork files for `app_id` under `<steam_root>/appcache/librarycache`.
@@ -27,34 +70,76 @@ pub fn resolve_game_artwork(steam_root: Option<&Path>, app_id: u32) -> GameArtwo
 
     let cache_dir = root.join("appcache").join("librarycache");
     let app_dir = cache_dir.join(app_id.to_string());
+    let subdirs = collect_subdirs(&app_dir);
 
-    let header = first_existing(&[
+    let mut header_candidates = vec![
         app_dir.join("header.jpg"),
-        cache_dir.join(format!("{app_id}_header.jpg")),
-    ]);
+        app_dir.join("library_header.jpg"),
+    ];
+    for sub in &subdirs {
+        header_candidates.push(sub.join("header.jpg"));
+        header_candidates.push(sub.join("library_header.jpg"));
+    }
+    header_candidates.push(cache_dir.join(format!("{app_id}_header.jpg")));
+    let header = first_existing(&header_candidates);
 
-    let hero = first_existing(&[
-        app_dir.join("library_hero.jpg"),
-        cache_dir.join(format!("{app_id}_library_hero.jpg")),
-    ]);
+    let mut hero_candidates = vec![app_dir.join("library_hero.jpg")];
+    for sub in &subdirs {
+        hero_candidates.push(sub.join("library_hero.jpg"));
+    }
+    hero_candidates.push(cache_dir.join(format!("{app_id}_library_hero.jpg")));
+    let hero = first_existing(&hero_candidates);
 
-    let logo = first_existing(&[
-        app_dir.join("logo.png"),
-        cache_dir.join(format!("{app_id}_logo.png")),
-    ]);
+    let mut logo_candidates = vec![app_dir.join("logo.png")];
+    for sub in &subdirs {
+        logo_candidates.push(sub.join("logo.png"));
+    }
+    logo_candidates.push(cache_dir.join(format!("{app_id}_logo.png")));
+    let logo = first_existing(&logo_candidates);
 
-    let cover_600x900 = first_existing(&[
+    let mut cover_candidates = vec![
         app_dir.join("library_600x900.jpg"),
-        cache_dir.join(format!("{app_id}_library_600x900.jpg")),
-    ])
-    .or_else(|| header.clone());
+        app_dir.join("library_capsule.jpg"),
+    ];
+    for sub in &subdirs {
+        cover_candidates.push(sub.join("library_600x900.jpg"));
+        cover_candidates.push(sub.join("library_capsule.jpg"));
+    }
+    cover_candidates.push(cache_dir.join(format!("{app_id}_library_600x900.jpg")));
+    let cover_600x900 = first_existing(&cover_candidates).or_else(|| header.clone());
+
+    let icon = find_icon_in_app_dir(&app_dir)
+        .or_else(|| first_existing(&[cache_dir.join(format!("{app_id}_icon.jpg"))]));
 
     GameArtwork {
         cover_600x900,
         hero,
         logo,
         header,
+        icon,
     }
+}
+
+/// Resolves artwork from `<steam_root>/appcache/librarycache` and falls back to
+/// `<cache_dir>/artwork/<app_id>/` for CDN-cached covers and headers.
+pub fn resolve_game_artwork_with_cache(
+    steam_root: Option<&Path>,
+    cache_dir: &Path,
+    app_id: u32,
+) -> GameArtwork {
+    let mut art = resolve_game_artwork(steam_root, app_id);
+    let app_cache = cache_dir.join("artwork").join(app_id.to_string());
+    if art.header.is_none() {
+        art.header = first_existing(&[app_cache.join("header.jpg")]);
+    }
+    if art.cover_600x900.is_none() {
+        art.cover_600x900 =
+            first_existing(&[app_cache.join("library_600x900.jpg")]).or_else(|| art.header.clone());
+    }
+    if art.icon.is_none() {
+        art.icon = art.header.clone();
+    }
+    art
 }
 
 #[cfg(test)]
@@ -166,5 +251,41 @@ mod tests {
         let artwork = resolve_game_artwork(Some(temp.path()), 220);
         assert_eq!(artwork.cover_600x900, Some(flat_cover));
         assert_eq!(artwork.header, Some(nested_header));
+    }
+
+    #[test]
+    fn resolves_modern_hash_subdirs_and_hex_icon() {
+        let temp = TempDirGuard::new("hash_subdirs");
+        let app_dir = temp
+            .path()
+            .join("appcache")
+            .join("librarycache")
+            .join("1091500");
+        let hash_cap = app_dir.join("6399de67cce3cecadce7900e03f6e09ff910a235");
+        let hash_hdr = app_dir.join("812a216dbc8e6bc613cbbebcdb797ae707900a9c");
+        let hash_hero = app_dir.join("cf8cec802dc47d0f24b75f9eee135e96812e2652");
+        let hash_logo = app_dir.join("37680a273aeee84646db37ed0423aafee948d845");
+        fs::create_dir_all(&hash_cap).unwrap();
+        fs::create_dir_all(&hash_hdr).unwrap();
+        fs::create_dir_all(&hash_hero).unwrap();
+        fs::create_dir_all(&hash_logo).unwrap();
+
+        let cap = hash_cap.join("library_capsule.jpg");
+        let hdr = hash_hdr.join("library_header.jpg");
+        let hero = hash_hero.join("library_hero.jpg");
+        let logo = hash_logo.join("logo.png");
+        let icon = app_dir.join("6897c3848f3e0350d512f59d5bae174a1e3739f9.jpg");
+        fs::write(&cap, b"cap").unwrap();
+        fs::write(&hdr, b"hdr").unwrap();
+        fs::write(&hero, b"hero").unwrap();
+        fs::write(&logo, b"logo").unwrap();
+        fs::write(&icon, b"icon").unwrap();
+
+        let art = resolve_game_artwork(Some(temp.path()), 1091500);
+        assert_eq!(art.cover_600x900, Some(cap));
+        assert_eq!(art.header, Some(hdr));
+        assert_eq!(art.hero, Some(hero));
+        assert_eq!(art.logo, Some(logo));
+        assert_eq!(art.icon, Some(icon));
     }
 }

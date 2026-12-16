@@ -8,12 +8,21 @@ use crate::theme::ThemeColors;
 use crate::views::library::GameItem;
 use gpui::{div, img, prelude::*, px, rgb, rgba, Div, ObjectFit, SharedString};
 
+/// Single achievement entry for a game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AchievementEntry {
+    pub name: String,
+    pub achieved: bool,
+}
+
 /// UI state for the game detail view.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GameDetailState {
     pub show_review_modal: bool,
     pub show_achievements_modal: bool,
     pub notes_text: String,
+    pub achievements: Vec<AchievementEntry>,
+    pub achievements_loading: bool,
 }
 
 /// Renders the game detail view with hero header, action bar, Chromium link bar,
@@ -45,7 +54,7 @@ pub fn render_game_detail(
         )));
     } else if detail.show_achievements_modal {
         root = root.child(render_modal_overlay(render_achievements_modal(
-            game, colors, on_action,
+            game, detail, colors, on_action,
         )));
     }
 
@@ -121,7 +130,6 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
     let app_id = game.app_id;
     let on_play = on_action.clone();
     let on_fav = on_action.clone();
-    let on_review = on_action.clone();
     let on_ach = on_action.clone();
     let on_settings = on_action.clone();
 
@@ -173,23 +181,6 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
             on_fav(UiAction::ToggleFavorite(app_id), win, cx);
         })
         .child(icon_svg(fav_icon, 16.0, fav_color));
-
-    let review_btn = div()
-        .id("game-detail-review")
-        .px(px(14.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
-        .bg(rgb(colors.bg_surface))
-        .border_1()
-        .border_color(rgb(colors.bg_elevated))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
-        .on_click(move |_ev, win, cx| {
-            on_review(UiAction::ToggleReviewModal(true), win, cx);
-        })
-        .text_xs()
-        .text_color(rgb(colors.text_primary))
-        .child("Write Review");
 
     let ach_btn = div()
         .id("game-detail-achievements")
@@ -265,7 +256,6 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
                 .items_center()
                 .gap(px(8.0))
                 .child(fav_btn)
-                .child(review_btn)
                 .child(ach_btn)
                 .child(settings_btn),
         )
@@ -575,7 +565,12 @@ fn render_review_modal(game: &GameItem, colors: &ThemeColors, on_action: &OnActi
     modal_shell("Write a Review", body, colors)
 }
 
-fn render_achievements_modal(game: &GameItem, colors: &ThemeColors, on_action: &OnAction) -> Div {
+fn render_achievements_modal(
+    game: &GameItem,
+    detail: &GameDetailState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
     let on_close = on_action.clone();
     let close_btn = div()
         .id("achievements-close")
@@ -594,6 +589,63 @@ fn render_achievements_modal(game: &GameItem, colors: &ThemeColors, on_action: &
         .text_color(rgb(colors.text_primary))
         .child("Close");
 
+    let unlocked = detail.achievements.iter().filter(|a| a.achieved).count();
+    let total = detail.achievements.len();
+    let summary = if detail.achievements_loading {
+        format!("Loading achievements for {}...", game.name)
+    } else if total == 0 {
+        format!("No achievements available for {}.", game.name)
+    } else {
+        format!(
+            "Unlocked {unlocked} of {total} achievements in {}.",
+            game.name
+        )
+    };
+
+    let mut list = div()
+        .id("achievements-list-scroll")
+        .max_h(px(260.0))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(6.0));
+
+    for ach in &detail.achievements {
+        list = list.child(
+            div()
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
+                .bg(rgb(colors.bg_surface))
+                .border_1()
+                .border_color(rgb(colors.bg_surface_alt))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(if ach.achieved {
+                            colors.text_primary
+                        } else {
+                            colors.text_muted
+                        }))
+                        .child(SharedString::from(ach.name.clone())),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(if ach.achieved {
+                            colors.status_online
+                        } else {
+                            colors.text_muted
+                        }))
+                        .child(if ach.achieved { "Unlocked" } else { "Locked" }),
+                ),
+        );
+    }
+
     let body = div()
         .flex()
         .flex_col()
@@ -602,22 +654,9 @@ fn render_achievements_modal(game: &GameItem, colors: &ThemeColors, on_action: &
             div()
                 .text_xs()
                 .text_color(rgb(colors.text_secondary))
-                .child(SharedString::from(format!(
-                    "Unlocked 12 of 15 achievements in {}.",
-                    game.name
-                ))),
+                .child(SharedString::from(summary)),
         )
-        .child(
-            div()
-                .p(px(12.0))
-                .rounded(px(6.0))
-                .bg(rgb(colors.bg_surface))
-                .border_1()
-                .border_color(rgb(colors.bg_surface_alt))
-                .text_xs()
-                .text_color(rgb(colors.text_primary))
-                .child("Lab Rat - Completed all test chambers"),
-        )
+        .child(list)
         .child(div().flex().flex_row().justify_end().child(close_btn));
 
     modal_shell("Achievements", body, colors)

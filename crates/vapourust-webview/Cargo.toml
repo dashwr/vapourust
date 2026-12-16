@@ -4,6 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "vapourust-web"
+path = "src/bin/vapourust_web.rs"
+
 [dependencies]
 thiserror.workspace = true
 tracing.workspace = true
+gtk = "0.18"
+soup3 = "0.5"
+webkit2gtk = { version = "2.0", features = ["v2_32"] }

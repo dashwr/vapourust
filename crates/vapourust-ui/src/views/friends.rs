@@ -37,6 +37,7 @@ impl FriendStatus {
 pub struct FriendEntry {
     pub name: String,
     pub status: FriendStatus,
+    pub steam_id: u64,
 }
 
 /// UI state for the split Friends & Chat view.
@@ -56,14 +57,17 @@ impl FriendsViewState {
                 FriendEntry {
                     name: "Friend 1".to_string(),
                     status: FriendStatus::InGame("Counter-Strike 2".to_string()),
+                    steam_id: 0,
                 },
                 FriendEntry {
                     name: "Friend 2".to_string(),
                     status: FriendStatus::Online,
+                    steam_id: 0,
                 },
                 FriendEntry {
                     name: "Friend 3".to_string(),
                     status: FriendStatus::Offline,
+                    steam_id: 0,
                 },
             ],
             selected_idx: 0,
@@ -193,6 +197,7 @@ pub fn render_friends_view(
     let chat_header_color = selected_friend
         .map(|f| f.status.border_color(colors))
         .unwrap_or(colors.text_muted);
+    let selected_steam_id = selected_friend.map(|f| f.steam_id).unwrap_or(0);
 
     let draft_display = if state.draft_message.is_empty() {
         "Type a message...".to_string()
@@ -323,12 +328,40 @@ pub fn render_friends_view(
                                 .child(SharedString::from(chat_header_title)),
                         ),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(chat_header_color))
-                        .child(SharedString::from(chat_header_status)),
-                ),
+                .child({
+                    let mut right = div().flex().flex_row().items_center().gap(px(10.0)).child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(chat_header_color))
+                            .child(SharedString::from(chat_header_status)),
+                    );
+                    if selected_steam_id != 0 {
+                        let on_profile = on_action.clone();
+                        let profile_url =
+                            format!("https://steamcommunity.com/profiles/{selected_steam_id}");
+                        right = right.child(
+                            div()
+                                .id("friends-view-profile")
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded(px(4.0))
+                                .bg(rgb(colors.bg_elevated))
+                                .text_xs()
+                                .text_color(rgb(colors.text_primary))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(colors.accent)))
+                                .on_click(move |_ev, win, cx| {
+                                    on_profile(
+                                        UiAction::OpenExternalWeb(profile_url.clone()),
+                                        win,
+                                        cx,
+                                    );
+                                })
+                                .child("View Profile"),
+                        );
+                    }
+                    right
+                }),
         )
         .child(message_list)
         .child(

@@ -251,11 +251,21 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
     let slide_px = if state.reduce_motion { 0.0 } else { 10.0 };
 
     div()
+        .relative()
         .w_full()
         .h_full()
         .bg(rgb(colors.bg_window))
+        .overflow_hidden()
         .flex()
         .flex_row()
+        .child(
+            gpui::img(crate::icons::holo_bg_image())
+                .absolute()
+                .inset_0()
+                .w_full()
+                .h_full()
+                .object_fit(gpui::ObjectFit::Cover),
+        )
         .child(sidebar)
         .child(
             div()

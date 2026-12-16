@@ -90,43 +90,43 @@ impl DeckTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum QuickAccessTab {
     #[default]
-    Notifications,
     Friends,
+    Notifications,
     QuickSettings,
-    Performance,
-    Help,
 }
 
 impl QuickAccessTab {
     /// All Quick Access tabs in display order.
-    pub const ALL: [Self; 5] = [
-        Self::Notifications,
-        Self::Friends,
-        Self::QuickSettings,
-        Self::Performance,
-        Self::Help,
-    ];
+    pub const ALL: [Self; 3] = [Self::Friends, Self::Notifications, Self::QuickSettings];
 
     /// Plain ASCII label for the Quick Access tab strip.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Notifications => "Notifications",
             Self::Friends => "Friends",
+            Self::Notifications => "Notifications",
             Self::QuickSettings => "Quick Settings",
-            Self::Performance => "Performance",
-            Self::Help => "Help",
         }
     }
 
     pub const fn icon(self) -> IconId {
         match self {
-            Self::Notifications => IconId::Bell,
             Self::Friends => IconId::Users,
+            Self::Notifications => IconId::Bell,
             Self::QuickSettings => IconId::Settings,
-            Self::Performance => IconId::Zap,
-            Self::Help => IconId::HelpCircle,
         }
     }
+}
+
+/// Live news item for the Home "What's New" feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewsCardItem {
+    pub app_id: u32,
+    pub game_name: String,
+    pub title: String,
+    pub snippet: String,
+    pub date_label: String,
+    pub url: String,
+    pub header_image: Option<std::path::PathBuf>,
 }
 
 /// UI state for Deck Mode.
@@ -142,6 +142,8 @@ pub struct DeckModeState {
     pub vertical_library: bool,
     pub selected_app_id: Option<u32>,
     pub focus: FocusGrid,
+    pub news_items: Vec<NewsCardItem>,
+    pub user_avatar: Option<std::path::PathBuf>,
 }
 
 /// Renders the fullscreen controller-first Deck Mode layout.
@@ -157,7 +159,12 @@ pub fn render_deck_mode(
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
-    let top_bar = render_top_bar(friends.friends.len(), colors, on_action);
+    let top_bar = render_top_bar(
+        friends.friends.len(),
+        state.user_avatar.as_deref(),
+        colors,
+        on_action,
+    );
 
     let page_content = match state.page {
         DeckPage::Home => div()
@@ -319,7 +326,12 @@ pub fn render_deck_mode(
     root
 }
 
-fn render_top_bar(friend_count: usize, colors: &ThemeColors, on_action: &OnAction) -> Div {
+fn render_top_bar(
+    friend_count: usize,
+    user_avatar: Option<&std::path::Path>,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> Div {
     let on_menu = on_action.clone();
     let on_home = on_action.clone();
     let on_library = on_action.clone();
@@ -470,26 +482,45 @@ fn render_top_bar(friend_count: usize, colors: &ThemeColors, on_action: &OnActio
                 .child("14:55"),
         )
         .child(
-            div()
-                .id("deck-topbar-avatar")
-                .w(px(32.0))
-                .h(px(32.0))
-                .rounded(px(8.0))
-                .border_2()
-                .border_color(rgb(colors.status_online))
-                .bg(rgb(colors.bg_surface))
-                .cursor_pointer()
-                .on_click(move |_ev, win, cx| {
-                    on_qam(UiAction::ToggleQuickAccess, win, cx);
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon_svg(
-                    IconId::SteamAvatarDefault,
-                    22.0,
-                    colors.text_primary,
-                )),
+            {
+                let mut avatar_btn = div()
+                    .id("deck-topbar-avatar")
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .rounded(px(8.0))
+                    .border_2()
+                    .border_color(rgb(colors.status_online))
+                    .bg(rgb(colors.bg_surface))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .on_click(move |_ev, win, cx| {
+                        on_qam(
+                            UiAction::OpenExternalWeb(
+                                "https://steamcommunity.com/my/profile".to_string(),
+                            ),
+                            win,
+                            cx,
+                        );
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center();
+                if let Some(avatar_path) = user_avatar {
+                    avatar_btn = avatar_btn.child(
+                        img(avatar_path.to_path_buf())
+                            .w_full()
+                            .h_full()
+                            .object_fit(ObjectFit::Cover),
+                    );
+                } else {
+                    avatar_btn = avatar_btn.child(icon_svg(
+                        IconId::SteamAvatarDefault,
+                        22.0,
+                        colors.text_primary,
+                    ));
+                }
+                avatar_btn
+            },
         );
 
     div()
@@ -630,22 +661,22 @@ fn render_home_page(
         );
     }
 
-    let news_row = div()
-        .flex()
-        .flex_row()
-        .gap(px(14.0))
-        .child(render_deck_news_card(
-            "Counter-Strike 2",
-            "Armory update and map pool adjustments",
-            "Today",
-            colors,
-        ))
-        .child(render_deck_news_card(
-            "Portal",
-            "Community workshop spotlight: chamber pack",
-            "Yesterday",
-            colors,
-        ));
+    let mut news_grid = div().flex().flex_row().flex_wrap().gap(px(14.0));
+    if state.news_items.is_empty() {
+        news_grid = news_grid.child(
+            div()
+                .p(px(16.0))
+                .rounded(px(8.0))
+                .bg(rgb(colors.bg_surface))
+                .text_xs()
+                .text_color(rgb(colors.text_muted))
+                .child("Loading recent news for your games..."),
+        );
+    } else {
+        for (idx, item) in state.news_items.iter().enumerate() {
+            news_grid = news_grid.child(render_deck_news_card(idx, item, colors, on_action));
+        }
+    }
 
     div()
         .id("deck-home-scroll")
@@ -664,39 +695,83 @@ fn render_home_page(
         )
         .child(recent_strip)
         .child(feed_tabs)
-        .child(news_row)
+        .child(news_grid)
 }
 
-fn render_deck_news_card(title: &str, summary: &str, date: &str, colors: &ThemeColors) -> Div {
-    div()
-        .w(px(320.0))
-        .p(px(16.0))
-        .rounded(px(6.0))
+fn render_deck_news_card(
+    idx: usize,
+    item: &NewsCardItem,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let on_click = on_action.clone();
+    let url = item.url.clone();
+    let mut card = div()
+        .id(("deck-news-card", idx))
+        .w(px(340.0))
+        .rounded(px(8.0))
         .bg(rgb(colors.bg_surface))
         .border_1()
         .border_color(rgb(colors.bg_surface_alt))
+        .overflow_hidden()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            if !url.is_empty() {
+                on_click(UiAction::OpenExternalWeb(url.clone()), win, cx);
+            }
+        })
         .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(colors.accent))
-                .child(SharedString::from(date.to_string())),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(colors.text_primary))
-                .child(SharedString::from(title.to_string())),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(colors.text_secondary))
-                .child(SharedString::from(summary.to_string())),
-        )
+        .flex_col();
+
+    if let Some(hdr) = &item.header_image {
+        card = card.child(
+            img(hdr.clone())
+                .w_full()
+                .h(px(110.0))
+                .object_fit(ObjectFit::Cover),
+        );
+    }
+
+    card.child(
+        div()
+            .p(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(colors.accent))
+                            .child(SharedString::from(item.game_name.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(colors.text_muted))
+                            .child(SharedString::from(item.date_label.clone())),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.text_primary))
+                    .child(SharedString::from(item.title.clone())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(colors.text_secondary))
+                    .child(SharedString::from(item.snippet.clone())),
+            ),
+    )
 }
 
 fn render_library_page(
@@ -1239,22 +1314,160 @@ fn render_quick_access_overlay(
         );
     }
 
-    let body_text = match active_tab {
-        QuickAccessTab::Notifications => "No new notifications.".to_string(),
-        QuickAccessTab::Friends => format!("{} friends in list.", friends.friends.len()),
-        QuickAccessTab::QuickSettings => "Brightness: 80%  |  Wi-Fi: Connected".to_string(),
-        QuickAccessTab::Performance => "FPS Limit: 60  |  TDP: 15W".to_string(),
-        QuickAccessTab::Help => "Press STEAM + X for keyboard.".to_string(),
-    };
+    let mut body = div()
+        .id("qam-body-scroll")
+        .flex_1()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(8.0));
+
+    match active_tab {
+        QuickAccessTab::Friends => {
+            let on_open_friends = on_action.clone();
+            body = body.child(
+                div()
+                    .id("qam-open-friends")
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(colors.accent))
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.bg_window))
+                    .cursor_pointer()
+                    .on_click(move |_ev, win, cx| {
+                        on_open_friends(UiAction::SetNav(crate::actions::NavTab::Friends), win, cx);
+                    })
+                    .child("Open Friends & Chat"),
+            );
+            if friends.friends.is_empty() {
+                body = body.child(
+                    div()
+                        .p(px(12.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(colors.bg_surface))
+                        .text_xs()
+                        .text_color(rgb(colors.text_muted))
+                        .child("No friends synced yet."),
+                );
+            } else {
+                for (idx, friend) in friends.friends.iter().take(20).enumerate() {
+                    let on_f = on_action.clone();
+                    body = body.child(
+                        div()
+                            .id(("qam-friend-row", idx))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(colors.bg_surface))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                            .on_click(move |_ev, win, cx| {
+                                on_f(UiAction::SelectFriend(idx), win, cx);
+                                on_f(UiAction::SetNav(crate::actions::NavTab::Friends), win, cx);
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(colors.text_primary))
+                                    .child(SharedString::from(friend.name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(colors.text_muted))
+                                    .child(SharedString::from(friend.status.label())),
+                            ),
+                    );
+                }
+            }
+        }
+        QuickAccessTab::Notifications => {
+            body = body.child(
+                div()
+                    .p(px(12.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(colors.bg_surface))
+                    .text_xs()
+                    .text_color(rgb(colors.text_secondary))
+                    .child("No new notifications."),
+            );
+        }
+        QuickAccessTab::QuickSettings => {
+            let on_layout = on_action.clone();
+            let on_sync = on_action.clone();
+            let on_signout = on_action.clone();
+            let qam_btns: Vec<(&'static str, UiAction)> = vec![
+                (
+                    "Theme: COSMIC Dark",
+                    UiAction::SetTheme(crate::theme::ThemeId::CosmicDark),
+                ),
+                (
+                    "Theme: Qt6 Breeze",
+                    UiAction::SetTheme(crate::theme::ThemeId::Qt6Breeze),
+                ),
+                (
+                    "Theme: Steam Classic",
+                    UiAction::SetTheme(crate::theme::ThemeId::SteamClassic),
+                ),
+                ("Toggle Library Layout", UiAction::ToggleLibraryLayout),
+                ("Open Full Settings", UiAction::OpenSettings),
+                (
+                    "Refresh Library",
+                    UiAction::SetNav(crate::actions::NavTab::Library),
+                ),
+                ("Sign Out", UiAction::OpenLogin),
+            ];
+            for (idx, (label, act)) in qam_btns.into_iter().enumerate() {
+                let on_b = match idx {
+                    3 => on_layout.clone(),
+                    5 => on_sync.clone(),
+                    6 => on_signout.clone(),
+                    _ => on_action.clone(),
+                };
+                body = body.child(
+                    div()
+                        .id(("qam-qs-btn", idx))
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(colors.bg_surface))
+                        .text_xs()
+                        .text_color(rgb(colors.text_primary))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                        .on_click(move |_ev, win, cx| {
+                            on_b(act.clone(), win, cx);
+                        })
+                        .child(label),
+                );
+            }
+        }
+    }
 
     let panel_content = div()
+        .relative()
         .flex_1()
         .h_full()
         .p(px(16.0))
         .bg(rgb(colors.bg_sidebar))
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(px(12.0))
+        .child(
+            img(crate::icons::holo_sidebar_image())
+                .absolute()
+                .inset_0()
+                .w_full()
+                .h_full()
+                .object_fit(ObjectFit::Cover),
+        )
         .child(
             div()
                 .text_sm()
@@ -1262,17 +1475,7 @@ fn render_quick_access_overlay(
                 .text_color(rgb(colors.text_primary))
                 .child(active_tab.label()),
         )
-        .child(
-            div()
-                .p(px(12.0))
-                .rounded(px(6.0))
-                .bg(rgb(colors.bg_surface))
-                .border_1()
-                .border_color(rgb(colors.bg_surface_alt))
-                .text_xs()
-                .text_color(rgb(colors.text_secondary))
-                .child(SharedString::from(body_text)),
-        );
+        .child(body);
 
     div()
         .id("qam-overlay-root")
@@ -1548,9 +1751,9 @@ mod tests {
     }
 
     #[test]
-    fn quick_access_has_five_tabs() {
-        assert_eq!(QuickAccessTab::ALL.len(), 5);
-        assert_eq!(QuickAccessTab::default(), QuickAccessTab::Notifications);
+    fn quick_access_has_three_tabs() {
+        assert_eq!(QuickAccessTab::ALL.len(), 3);
+        assert_eq!(QuickAccessTab::default(), QuickAccessTab::Friends);
     }
 
     #[test]
