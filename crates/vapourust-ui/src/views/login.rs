@@ -243,6 +243,7 @@ pub struct LoginViewState {
     pub show_help: bool,
     pub remember_me: bool,
     pub anim_seq: u64,
+    pub invalid_library_popup: Option<String>,
 }
 
 /// Renders the flat Steam login surface that expands/contracts across steps.
@@ -299,7 +300,8 @@ pub fn render_login_view(
                 .child("Create a Free Account"),
         );
 
-    div()
+    let mut root = div()
+        .relative()
         .flex()
         .flex_col()
         .size_full()
@@ -322,7 +324,69 @@ pub fn render_login_view(
                     |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 8.0)),
                 ),
         )
-        .child(footer)
+        .child(footer);
+
+    if let Some(msg) = &state.invalid_library_popup {
+        let on_ok = on_action.clone();
+        root = root.child(
+            div()
+                .id("login-invalid-lib-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000aa))
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(24.0))
+                .child(
+                    div()
+                        .w(px(340.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .p(px(18.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(colors.bg_surface))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child("Invalid Steam Library"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child(SharedString::from(msg.clone())),
+                        )
+                        .child(
+                            div().flex().justify_end().child(
+                                div()
+                                    .id("login-invalid-lib-ok-btn")
+                                    .px(px(18.0))
+                                    .h(px(30.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(colors.accent))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(colors.bg_window))
+                                    .cursor_pointer()
+                                    .hover(|s| s.opacity(0.9))
+                                    .on_click(move |_, win, cx| {
+                                        on_ok(UiAction::LoginDismissLibraryPopup, win, cx);
+                                    })
+                                    .child("OK"),
+                            ),
+                        ),
+                ),
+        );
+    }
+
+    root
 }
 
 fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: &OnAction) -> Div {
@@ -808,28 +872,62 @@ fn render_library_setup_step(
                 .child(SharedString::from(lib_text.to_string())),
         );
     } else {
-        for (path, count) in &state.detected_libraries {
+        for (idx, (path, count)) in state.detected_libraries.iter().enumerate() {
+            let on_remove = on_action.clone();
+            let remove_path = path.clone();
             card = card.child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded(px(3.0))
                     .bg(rgb(colors.bg_input))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_xs()
                             .text_color(rgb(colors.text_primary))
                             .child(SharedString::from(path.clone())),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(rgb(colors.text_muted))
-                            .child(SharedString::from(format!("{count} games"))),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(colors.text_muted))
+                                    .child(SharedString::from(format!("{count} games"))),
+                            )
+                            .child(
+                                div()
+                                    .id(("login-remove-lib-btn", idx))
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(colors.bg_elevated))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(colors.danger)))
+                                    .on_click(move |_, win, cx| {
+                                        on_remove(
+                                            UiAction::LoginRemoveLibraryFolder(remove_path.clone()),
+                                            win,
+                                            cx,
+                                        );
+                                    })
+                                    .child(icon_svg(IconId::Minus, 14.0, colors.text_primary)),
+                            ),
                     ),
             );
         }

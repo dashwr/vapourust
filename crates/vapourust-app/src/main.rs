@@ -1114,6 +1114,7 @@ impl VapourustShell {
                 persist_session_marker(&self.paths.config_dir, &account);
                 self.status_toast = Some(format!("Signed in as {account}"));
             }
+            UiAction::LoginRemoveLibraryFolder(_) | UiAction::LoginDismissLibraryPopup => {}
         }
         cx.notify();
     }
@@ -1960,6 +1961,17 @@ impl LoginWindow {
                         .spawn(async move { pick_directory_dialog() })
                         .await;
                     if let Some(path) = picked {
+                        if !is_valid_steam_library(&path) {
+                            let msg = format!(
+                                "{} is not a valid Steam library folder (missing steamapps).",
+                                path.display()
+                            );
+                            let _ = this.update(cx, |win, cx| {
+                                win.login.invalid_library_popup = Some(msg);
+                                cx.notify();
+                            });
+                            return;
+                        }
                         let count = count_games_in_library_root(&path);
                         if let Some(root) = steam_root.as_deref() {
                             let _ = steam_local::storage::add_library_drive(root, &path, None);
@@ -1982,6 +1994,17 @@ impl LoginWindow {
                     }
                 })
                 .detach();
+            }
+            UiAction::LoginRemoveLibraryFolder(path) => {
+                self.sound.play(UiSound::Nav);
+                self.login.detected_libraries.retain(|(p, _)| p != &path);
+                self.resize_for_state(window);
+                cx.notify();
+            }
+            UiAction::LoginDismissLibraryPopup => {
+                self.sound.play(UiSound::Confirm);
+                self.login.invalid_library_popup = None;
+                cx.notify();
             }
             UiAction::SubmitDemoLogin => {
                 self.sound.play(UiSound::Confirm);
@@ -2751,6 +2774,10 @@ fn load_session_marker(config_dir: &std::path::Path) -> Option<String> {
         }
     }
     None
+}
+
+fn is_valid_steam_library(root: &std::path::Path) -> bool {
+    root.join("steamapps").is_dir() || root.join("libraryfolder.vdf").is_file()
 }
 
 fn count_games_in_library_root(root: &std::path::Path) -> usize {

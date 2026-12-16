@@ -154,5 +154,7 @@ pub enum UiAction {
     },
     LoginSelectAll(LoginField),
     LoginAddLibraryFolder,
+    LoginRemoveLibraryFolder(String),
+    LoginDismissLibraryPopup,
     LoginSignOut,
 }
