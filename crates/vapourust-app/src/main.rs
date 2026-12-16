@@ -704,7 +704,9 @@ impl VapourustShell {
             | UiAction::LoginToggleHelp
             | UiAction::LoginBackToSignIn
             | UiAction::LoginConfirmLibrary
-            | UiAction::LoginFocusField(_) => {}
+            | UiAction::LoginFocusField(_)
+            | UiAction::LoginSetCursor { .. }
+            | UiAction::LoginSelectAll(_) => {}
             UiAction::LoginSignOut => {
                 self.sound.play(UiSound::Nav);
                 let _ = std::fs::remove_file(self.paths.config_dir.join("session.toml"));
@@ -1712,6 +1714,22 @@ impl LoginWindow {
             UiAction::LoginFocusField(field) => {
                 self.login.active_field = field;
                 self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            UiAction::LoginSetCursor {
+                field,
+                index,
+                extend,
+            } => {
+                self.login.active_field = field;
+                self.focus_handle.focus(window, cx);
+                self.active_field_mut().set_cursor(index, extend);
+                cx.notify();
+            }
+            UiAction::LoginSelectAll(field) => {
+                self.login.active_field = field;
+                self.focus_handle.focus(window, cx);
+                self.active_field_mut().select_all();
                 cx.notify();
             }
             UiAction::SubmitDemoLogin => {

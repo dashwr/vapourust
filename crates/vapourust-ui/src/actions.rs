@@ -83,7 +83,10 @@ pub enum UiAction {
     ToggleMenuSubmenu(usize),
     CloseMenu,
     ExecuteMenuAction(MenuAction),
-    ShowNotice { title: String, reason: String },
+    ShowNotice {
+        title: String,
+        reason: String,
+    },
     DismissNotice,
     NavigateBack,
     QuitApp,
@@ -98,7 +101,10 @@ pub enum UiAction {
     LaunchGame(u32),
     StopGame(u32),
     VerifyGameFiles(u32),
-    ResolveCloudConflict { app_id: u32, use_cloud: bool },
+    ResolveCloudConflict {
+        app_id: u32,
+        use_cloud: bool,
+    },
     OpenExternalWeb(String),
 
     // Deck Mode
@@ -141,5 +147,11 @@ pub enum UiAction {
     LoginBackToSignIn,
     LoginConfirmLibrary,
     LoginFocusField(LoginField),
+    LoginSetCursor {
+        field: LoginField,
+        index: usize,
+        extend: bool,
+    },
+    LoginSelectAll(LoginField),
     LoginSignOut,
 }
