@@ -19,6 +19,7 @@ pub enum IconId {
     Search,
     PlayFilled,
     Plus,
+    Minus,
     ChevronDown,
     ChevronRight,
     Check,
@@ -55,7 +56,7 @@ pub enum IconId {
 
 impl IconId {
     /// All supported [`IconId`] variants in declaration order.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::Home,
         Self::Library,
         Self::Store,
@@ -69,6 +70,7 @@ impl IconId {
         Self::Search,
         Self::PlayFilled,
         Self::Plus,
+        Self::Minus,
         Self::ChevronDown,
         Self::ChevronRight,
         Self::Check,
@@ -144,6 +146,9 @@ impl IconId {
             }
             Self::Plus => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#
+            }
+            Self::Minus => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>"#
             }
             Self::ChevronDown => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#
