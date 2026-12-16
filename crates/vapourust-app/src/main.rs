@@ -17,7 +17,10 @@ use steam_social::friends::FriendsRoster;
 use tracing_subscriber::EnvFilter;
 use vapourust_ui::actions::{GameWebRoute, NavTab, OnAction, UiAction};
 use vapourust_ui::artwork::resolve_game_artwork;
-use vapourust_ui::components::{render_confirm_modal, render_notice_modal, render_window_titlebar};
+use vapourust_ui::components::{
+    render_confirm_modal, render_notice_modal, render_verify_modal, render_window_titlebar,
+    VerifyModalState,
+};
 use vapourust_ui::controller::has_connected_controller;
 use vapourust_ui::icons::{icon_svg, IconId};
 use vapourust_ui::menus::{render_menu_overlay, MenuAction, MenuId, MenuState};
@@ -62,6 +65,7 @@ struct VapourustShell {
     process_manager: steam_launch::runner::GameProcessManager,
     cloud_store: steam_launch::cloud::CloudSyncStore,
     cloud_conflict: Option<vapourust_ui::views::storage_bind::CloudConflictModalState>,
+    verify_modal: Option<VerifyModalState>,
     local_index: Option<steam_local::library::LocalLibraryIndex>,
     steam_root: Option<std::path::PathBuf>,
     active_session: Option<steam_net::session::StoredSession>,
@@ -181,6 +185,7 @@ impl VapourustShell {
             process_manager: steam_launch::runner::GameProcessManager::new(),
             cloud_store: steam_launch::cloud::CloudSyncStore::new(),
             cloud_conflict: None,
+            verify_modal: None,
             local_index,
             steam_root,
             active_session,
@@ -562,6 +567,9 @@ impl VapourustShell {
     fn push_deck_page(&mut self, next: DeckPage) {
         if matches!(next, DeckPage::Home | DeckPage::Library) {
             self.deck_history.clear();
+            if self.deck_mode.page != next {
+                self.deck_mode.nav_generation = self.deck_mode.nav_generation.wrapping_add(1);
+            }
             self.deck_mode.page = next;
             self.deck_mode.can_go_back = false;
             return;
@@ -569,6 +577,7 @@ impl VapourustShell {
         if self.deck_mode.page != next {
             self.deck_history.push(self.deck_mode.page);
             self.deck_mode.page = next;
+            self.deck_mode.nav_generation = self.deck_mode.nav_generation.wrapping_add(1);
         }
         self.deck_mode.can_go_back = !self.deck_history.is_empty();
     }
@@ -863,6 +872,9 @@ impl VapourustShell {
                     self.menus.close();
                 } else {
                     self.menus.open(menu_id, app_id);
+                    self.menus.context_is_favorite = app_id
+                        .and_then(|id| self.library.games.iter().find(|g| g.app_id == id))
+                        .is_some_and(|g| g.favorite);
                 }
             }
             UiAction::OpenMenuAt(menu_id, app_id, x, y) => {
@@ -871,6 +883,9 @@ impl VapourustShell {
                     self.menus.close();
                 } else {
                     self.menus.open_at(menu_id, app_id, x, y);
+                    self.menus.context_is_favorite = app_id
+                        .and_then(|id| self.library.games.iter().find(|g| g.app_id == id))
+                        .is_some_and(|g| g.favorite);
                 }
             }
             UiAction::ToggleMenuSubmenu(idx) => {
@@ -898,7 +913,9 @@ impl VapourustShell {
             }
             UiAction::NavigateBack => {
                 self.sound.play(UiSound::Back);
-                if self.notice.is_some() {
+                if self.verify_modal.is_some() {
+                    self.verify_modal = None;
+                } else if self.notice.is_some() {
                     self.notice = None;
                 } else if self.deck_mode.steam_menu_open {
                     self.deck_mode.steam_menu_open = false;
@@ -909,8 +926,13 @@ impl VapourustShell {
                         self.webview.close();
                     }
                     self.deck_mode.page = prev;
+                    self.deck_mode.nav_generation = self.deck_mode.nav_generation.wrapping_add(1);
                 } else {
                     self.webview.close();
+                    if self.deck_mode.page != DeckPage::Library {
+                        self.deck_mode.nav_generation =
+                            self.deck_mode.nav_generation.wrapping_add(1);
+                    }
                     self.deck_mode.page = DeckPage::Library;
                 }
                 self.deck_mode.can_go_back = !self.deck_history.is_empty();
@@ -1116,15 +1138,14 @@ impl VapourustShell {
                     | GameWebRoute::Support => NavTab::Community,
                 };
                 if std::env::var("VAPOURUST_TEST_MODE").as_deref() != Ok("1") {
-                    let profile_dir = self.webview.host.config().profile_dir.clone();
-                    let _ = vapourust_webview::host::spawn_lightweight_browser(&url, &profile_dir);
-                    self.status_toast = Some(format!("Opening {} in Chromium...", route.label()));
-                }
-                if self.has_controller() {
-                    self.webview.open_url(&url);
-                    self.push_deck_page(DeckPage::WebView);
+                    if self.has_controller() {
+                        self.webview.open_url(&url);
+                        self.push_deck_page(DeckPage::WebView);
+                    } else {
+                        self.open_web_window(route.label().to_string(), url, cx);
+                    }
                 } else {
-                    self.open_web_window(route.label().to_string(), url, cx);
+                    self.status_toast = Some(format!("Opened {} (test mode).", route.label()));
                 }
             }
             UiAction::ToggleReviewModal(open) => {
@@ -1225,6 +1246,13 @@ impl VapourustShell {
             }
             UiAction::VerifyGameFiles(app_id) => {
                 self.sound.play(UiSound::Confirm);
+                let game_name = self
+                    .library
+                    .games
+                    .iter()
+                    .find(|g| g.app_id == app_id)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_else(|| format!("App {app_id}"));
                 let drive_path = self
                     .local_index
                     .as_ref()
@@ -1236,19 +1264,120 @@ impl VapourustShell {
                             .first()
                             .map(|d| std::path::PathBuf::from(&d.label))
                     });
-                if let Some(path) = drive_path {
-                    let report = steam_local::storage::verify_game_integrity(app_id, &path);
-                    self.notice = Some((
-                        "Verify Local Files".to_string(),
-                        format!(
-                            "App {app_id}: manifest_ok={}, install_dir_ok={}, files={}, total_bytes={}.",
-                            report.manifest_ok,
-                            report.install_dir_ok,
-                            report.files_checked,
-                            report.total_bytes
+                let Some(path) = drive_path else {
+                    self.verify_modal = Some(VerifyModalState {
+                        app_id,
+                        game_name,
+                        progress_pct: 100.0,
+                        current_step: "Verification failed".to_string(),
+                        files_checked: 0,
+                        total_files: 0,
+                        finished: true,
+                        summary: Some(
+                            "No Steam library folder configured for this game.".to_string(),
                         ),
-                    ));
-                }
+                        has_error: true,
+                    });
+                    return;
+                };
+
+                self.verify_modal = Some(VerifyModalState {
+                    app_id,
+                    game_name: game_name.clone(),
+                    progress_pct: 15.0,
+                    current_step: "Reading app manifest...".to_string(),
+                    files_checked: 0,
+                    total_files: 0,
+                    finished: false,
+                    summary: None,
+                    has_error: false,
+                });
+
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let report = steam_local::storage::verify_game_integrity(app_id, &path);
+                    let _ = tx.send(report);
+                });
+
+                cx.spawn(async move |this, cx| {
+                    let mut pct = 25.0_f32;
+                    for step in 0..80 {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(80))
+                            .await;
+                        if let Ok(report) = rx.try_recv() {
+                            let size_gb = report.total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                            let (summary, has_error) = if !report.manifest_ok {
+                                (
+                                    format!("Missing or unreadable app manifest for {game_name}."),
+                                    true,
+                                )
+                            } else if !report.install_dir_ok {
+                                (
+                                    format!(
+                                        "Install folder for {game_name} was not found on disk."
+                                    ),
+                                    true,
+                                )
+                            } else if report.files_checked == 0 {
+                                (
+                                    format!(
+                                        "No local files found in {game_name} install directory."
+                                    ),
+                                    true,
+                                )
+                            } else {
+                                (
+                                    format!(
+                                        "All {} files successfully verified ({size_gb:.2} GB).",
+                                        report.files_checked
+                                    ),
+                                    false,
+                                )
+                            };
+                            let _ = this.update(cx, |shell, cx| {
+                                if let Some(vm) = shell.verify_modal.as_mut() {
+                                    if vm.app_id == app_id {
+                                        vm.progress_pct = 100.0;
+                                        vm.files_checked = report.files_checked;
+                                        vm.total_files = report.files_checked;
+                                        vm.current_step = if has_error {
+                                            "Verification completed with issues".to_string()
+                                        } else {
+                                            "Verification complete".to_string()
+                                        };
+                                        vm.finished = true;
+                                        vm.summary = Some(summary);
+                                        vm.has_error = has_error;
+                                    }
+                                }
+                                cx.notify();
+                            });
+                            break;
+                        } else {
+                            pct = (pct + 6.0).min(92.0);
+                            let label = match step % 3 {
+                                0 => "Scanning install directory...",
+                                1 => "Validating local game files...",
+                                _ => "Checking file sizes and manifests...",
+                            };
+                            let _ = this.update(cx, |shell, cx| {
+                                if let Some(vm) = shell.verify_modal.as_mut() {
+                                    if vm.app_id == app_id && !vm.finished {
+                                        vm.progress_pct = pct;
+                                        vm.current_step = label.to_string();
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        }
+                    }
+                })
+                .detach();
+            }
+            UiAction::DismissVerifyModal => {
+                self.sound.play(UiSound::Back);
+                self.verify_modal = None;
             }
             UiAction::OpenExternalWeb(url) => {
                 self.sound.play(UiSound::Confirm);
@@ -1656,6 +1785,9 @@ impl Render for VapourustShell {
         }
         if let Some((title, reason)) = &self.notice {
             deck_root = deck_root.child(render_notice_modal(title, reason, c, &on_action));
+        }
+        if let Some(vm) = &self.verify_modal {
+            deck_root = deck_root.child(render_verify_modal(vm, c, &on_action));
         }
         if let Some(conflict) = &self.cloud_conflict {
             deck_root = deck_root.child(

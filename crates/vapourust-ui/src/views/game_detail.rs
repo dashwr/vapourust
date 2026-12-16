@@ -6,7 +6,11 @@ use crate::icons::{icon_svg, IconId};
 use crate::menus::MenuId;
 use crate::theme::ThemeColors;
 use crate::views::library::GameItem;
-use gpui::{div, img, prelude::*, px, rgb, rgba, Div, ObjectFit, SharedString};
+use gpui::{
+    div, ease_out_quint, img, prelude::*, px, rgb, rgba, Animation, AnimationExt, Div, ObjectFit,
+    SharedString,
+};
+use std::time::Duration;
 
 /// Single achievement entry for a game.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,11 +36,12 @@ pub fn render_game_detail(
     detail: &GameDetailState,
     colors: &ThemeColors,
     on_action: &OnAction,
-) -> gpui::Stateful<Div> {
-    let mut root = div()
+) -> Div {
+    let scroll_body = div()
         .id("game-detail-scroll")
         .relative()
         .flex_1()
+        .min_h_0()
         .h_full()
         .overflow_y_scroll()
         .bg(rgb(colors.bg_window))
@@ -48,14 +53,31 @@ pub fn render_game_detail(
         .child(render_web_links_bar(game.app_id, colors, on_action))
         .child(render_activity_body(game, detail, colors, on_action));
 
+    let mut root = div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(scroll_body);
+
     if detail.show_review_modal {
-        root = root.child(render_modal_overlay(render_review_modal(
-            game, colors, on_action,
-        )));
+        root = root.child(render_modal_overlay(
+            "review",
+            game.app_id,
+            UiAction::ToggleReviewModal(false),
+            render_review_modal(game, colors, on_action),
+            on_action,
+        ));
     } else if detail.show_achievements_modal {
-        root = root.child(render_modal_overlay(render_achievements_modal(
-            game, detail, colors, on_action,
-        )));
+        root = root.child(render_modal_overlay(
+            "achievements",
+            game.app_id,
+            UiAction::ToggleAchievementsModal(false),
+            render_achievements_modal(game, detail, colors, on_action),
+            on_action,
+        ));
     }
 
     root
@@ -480,14 +502,46 @@ fn render_activity_body(
         )
 }
 
-fn render_modal_overlay(modal: Div) -> Div {
+fn render_modal_overlay(
+    id_prefix: &'static str,
+    key: u32,
+    dismiss_action: UiAction,
+    modal: Div,
+    on_action: &OnAction,
+) -> impl IntoElement {
+    let on_backdrop = on_action.clone();
     div()
+        .id((id_prefix, key))
         .absolute()
         .inset_0()
+        .occlude()
+        .bg(rgba(0x00000099))
         .flex()
         .items_center()
         .justify_center()
-        .child(modal)
+        .p(px(24.0))
+        .on_click(move |_ev, win, cx| {
+            on_backdrop(dismiss_action.clone(), win, cx);
+        })
+        .with_animation(
+            ("modal-backdrop-fade", key),
+            Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta),
+        )
+        .child(
+            div()
+                .id(("modal-card-wrap", key))
+                .occlude()
+                .on_click(|_ev, _win, cx| {
+                    cx.stop_propagation();
+                })
+                .child(modal)
+                .with_animation(
+                    ("modal-card-slide", key),
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 14.0)),
+                ),
+        )
 }
 
 fn render_review_modal(game: &GameItem, colors: &ThemeColors, on_action: &OnAction) -> Div {

@@ -569,6 +569,135 @@ pub fn render_confirm_modal(
         )
 }
 
+/// Live state for the adaptive Verify Local Files progress modal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerifyModalState {
+    pub app_id: u32,
+    pub game_name: String,
+    pub progress_pct: f32,
+    pub current_step: String,
+    pub files_checked: usize,
+    pub total_files: usize,
+    pub finished: bool,
+    pub summary: Option<String>,
+    pub has_error: bool,
+}
+
+/// Adaptive modal for Verify Game Files with live progress bar and human-readable results.
+pub fn render_verify_modal(
+    state: &VerifyModalState,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> impl IntoElement {
+    let on_backdrop = on_action.clone();
+    let on_close = on_action.clone();
+    let pct = state.progress_pct.clamp(0.0, 100.0);
+    let fill_pct = (pct / 100.0).clamp(0.0, 1.0);
+    let bar_color = if state.has_error {
+        colors.danger
+    } else if state.finished {
+        colors.status_online
+    } else {
+        colors.accent
+    };
+
+    let status_text = state
+        .summary
+        .clone()
+        .unwrap_or_else(|| state.current_step.clone());
+
+    let mut body = div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.text_primary))
+                .child(SharedString::from(state.game_name.clone())),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(8.0))
+                .rounded(px(4.0))
+                .bg(rgb(colors.bg_surface))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(fill_pct))
+                        .rounded(px(4.0))
+                        .bg(rgb(bar_color)),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .child(SharedString::from(status_text))
+                .child(SharedString::from(format!("{pct:.0}%"))),
+        );
+
+    if state.total_files > 0 && !state.finished {
+        body = body.child(div().text_xs().text_color(rgb(colors.text_muted)).child(
+            SharedString::from(format!(
+                "Checked {} of {} files...",
+                state.files_checked, state.total_files
+            )),
+        ));
+    }
+
+    let btn_label = if state.finished { "Done" } else { "Hide" };
+    body = body.child(div().w_full().flex().flex_row().justify_end().child(
+        btn_primary("verify-modal-done", btn_label, colors).on_click(move |_ev, win, cx| {
+            on_close(UiAction::DismissVerifyModal, win, cx);
+        }),
+    ));
+
+    let key = state.app_id;
+    div()
+        .id(("verify-modal-backdrop", key))
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(rgba(0x00000099))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .on_click(move |_ev, win, cx| {
+            on_backdrop(UiAction::DismissVerifyModal, win, cx);
+        })
+        .with_animation(
+            ("verify-backdrop-fade", key),
+            Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta),
+        )
+        .child(
+            div()
+                .id(("verify-modal-card", key))
+                .occlude()
+                .on_click(|_ev, _win, cx| {
+                    cx.stop_propagation();
+                })
+                .child(modal_shell("Verify Local Files", body, colors))
+                .with_animation(
+                    ("verify-modal-slide", key),
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 14.0)),
+                ),
+        )
+}
+
 /// Non-native client-side title bar shared across all vapourust windows.
 pub fn render_window_titlebar(
     title: impl Into<SharedString>,

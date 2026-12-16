@@ -99,7 +99,9 @@ pub struct MenuState {
     pub active_menu: Option<MenuId>,
     pub active_submenu: Option<usize>,
     pub context_app_id: Option<u32>,
+    pub context_is_favorite: bool,
     pub anchor: Option<(i32, i32)>,
+    pub open_generation: u64,
 }
 
 impl MenuState {
@@ -112,6 +114,7 @@ impl MenuState {
         self.active_submenu = None;
         self.context_app_id = app_id;
         self.anchor = None;
+        self.open_generation = self.open_generation.wrapping_add(1);
     }
 
     pub fn open_at(&mut self, menu: MenuId, app_id: Option<u32>, x: f32, y: f32) {
@@ -119,12 +122,14 @@ impl MenuState {
         self.active_submenu = None;
         self.context_app_id = app_id;
         self.anchor = Some((x.round() as i32, y.round() as i32));
+        self.open_generation = self.open_generation.wrapping_add(1);
     }
 
     pub fn close(&mut self) {
         self.active_menu = None;
         self.active_submenu = None;
         self.context_app_id = None;
+        self.context_is_favorite = false;
         self.anchor = None;
     }
 
@@ -229,13 +234,17 @@ pub fn render_menu_overlay(
     if menu_id == MenuId::GameContext {
         let app_id = state.context_app_id.unwrap_or(0);
         let on_close_btn = on_action.clone();
-        let options: Vec<(&'static str, MenuAction)> = vec![
-            ("Play", MenuAction::LaunchGame(app_id)),
-            ("Add to Favorites", MenuAction::AddToFavorites(app_id)),
+        let fav_option = if state.context_is_favorite {
             (
                 "Remove from Favorites",
                 MenuAction::RemoveFromFavorites(app_id),
-            ),
+            )
+        } else {
+            ("Add to Favorites", MenuAction::AddToFavorites(app_id))
+        };
+        let options: Vec<(&'static str, MenuAction)> = vec![
+            ("Play", MenuAction::LaunchGame(app_id)),
+            fav_option,
             ("Browse Local Files", MenuAction::BrowseLocalFiles(app_id)),
             ("Verify Game Files", MenuAction::VerifyGameFiles(app_id)),
             ("Uninstall", MenuAction::UninstallGame(app_id)),
@@ -320,10 +329,11 @@ pub fn render_menu_overlay(
         }
         modal = modal.child(list);
 
+        let anim_key = state.open_generation;
         return Some(
             div().absolute().inset_0().child(
                 div()
-                    .id("menu-backdrop")
+                    .id(("menu-backdrop", anim_key))
                     .absolute()
                     .inset_0()
                     .bg(gpui::rgba(0x000000aa))
@@ -334,7 +344,16 @@ pub fn render_menu_overlay(
                     .on_click(move |_ev, win, cx| {
                         on_close(UiAction::CloseMenu, win, cx);
                     })
-                    .child(modal),
+                    .with_animation(
+                        ("game-options-backdrop", anim_key),
+                        Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                        |el, delta| el.opacity(delta),
+                    )
+                    .child(modal.with_animation(
+                        ("game-options-slide", anim_key),
+                        Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+                        |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 16.0)),
+                    )),
             ),
         );
     }
