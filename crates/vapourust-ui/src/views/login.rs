@@ -208,6 +208,17 @@ impl TextFieldState {
         self.selection_anchor = Some(0);
         self.cursor = self.char_len();
     }
+
+    pub fn set_cursor(&mut self, index: usize, extend: bool) {
+        let clamped = index.min(self.char_len());
+        if extend {
+            self.selection_anchor.get_or_insert(self.cursor);
+            self.cursor = clamped;
+        } else {
+            self.cursor = clamped;
+            self.selection_anchor = None;
+        }
+    }
 }
 
 /// UI state for the Steam login window.
@@ -814,7 +825,13 @@ fn input_box(
     let len = chars.len();
     let cur = cursor.min(len);
 
-    let mut content = div().flex().flex_row().items_center().text_sm();
+    let mut content = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .h_full()
+        .text_sm();
     if len == 0 && !is_active {
         content = content
             .text_color(rgb(colors.text_muted))
@@ -827,41 +844,92 @@ fn input_box(
                     .text_color(rgb(colors.text_muted))
                     .child(placeholder.to_string()),
             );
-    } else if let Some((s0, s1)) = selection {
-        let s0 = s0.min(len);
-        let s1 = s1.min(len);
-        let before: String = chars[..s0].iter().collect();
-        let selected: String = chars[s0..s1].iter().collect();
-        let after: String = chars[s1..].iter().collect();
-        if !before.is_empty() {
-            content = content.child(div().text_color(rgb(colors.text_primary)).child(before));
-        }
-        if !selected.is_empty() {
-            content = content.child(
-                div()
-                    .bg(rgba(0x4aa8ff55))
-                    .text_color(rgb(colors.text_primary))
-                    .child(selected),
-            );
-        }
-        if is_active && cur == s1 {
-            content = content.child(div().w(px(1.5)).h(px(16.0)).bg(rgb(colors.accent)));
-        }
-        if !after.is_empty() {
-            content = content.child(div().text_color(rgb(colors.text_primary)).child(after));
-        }
     } else {
-        let before: String = chars[..cur].iter().collect();
-        let after: String = chars[cur..].iter().collect();
-        if !before.is_empty() {
-            content = content.child(div().text_color(rgb(colors.text_primary)).child(before));
+        for (i, ch) in chars.iter().enumerate() {
+            if is_active && cur == i {
+                content = content.child(div().w(px(1.5)).h(px(16.0)).bg(rgb(colors.accent)));
+            }
+            let selected = matches!(selection, Some((s0, s1)) if i >= s0 && i < s1);
+            let on_down = on_action.clone();
+            let on_move = on_action.clone();
+            let mut ch_el = div()
+                .id((id, i))
+                .text_color(rgb(colors.text_primary))
+                .on_mouse_down(gpui::MouseButton::Left, move |ev, win, cx| {
+                    cx.stop_propagation();
+                    if ev.click_count >= 2 {
+                        on_down(UiAction::LoginSelectAll(field), win, cx);
+                    } else {
+                        on_down(
+                            UiAction::LoginSetCursor {
+                                field,
+                                index: i,
+                                extend: ev.modifiers.shift,
+                            },
+                            win,
+                            cx,
+                        );
+                    }
+                })
+                .on_mouse_move(move |ev, win, cx| {
+                    if ev.pressed_button == Some(gpui::MouseButton::Left) {
+                        on_move(
+                            UiAction::LoginSetCursor {
+                                field,
+                                index: i + 1,
+                                extend: true,
+                            },
+                            win,
+                            cx,
+                        );
+                    }
+                })
+                .child(ch.to_string());
+            if selected {
+                ch_el = ch_el.bg(rgba(0x4aa8ff55));
+            }
+            content = content.child(ch_el);
         }
-        if is_active {
+        if is_active && cur == len {
             content = content.child(div().w(px(1.5)).h(px(16.0)).bg(rgb(colors.accent)));
         }
-        if !after.is_empty() {
-            content = content.child(div().text_color(rgb(colors.text_primary)).child(after));
-        }
+        let on_tail_down = on_action.clone();
+        let on_tail_move = on_action.clone();
+        content = content.child(
+            div()
+                .id((id, len + 1))
+                .flex_1()
+                .h_full()
+                .on_mouse_down(gpui::MouseButton::Left, move |ev, win, cx| {
+                    cx.stop_propagation();
+                    if ev.click_count >= 2 {
+                        on_tail_down(UiAction::LoginSelectAll(field), win, cx);
+                    } else {
+                        on_tail_down(
+                            UiAction::LoginSetCursor {
+                                field,
+                                index: len,
+                                extend: ev.modifiers.shift,
+                            },
+                            win,
+                            cx,
+                        );
+                    }
+                })
+                .on_mouse_move(move |ev, win, cx| {
+                    if ev.pressed_button == Some(gpui::MouseButton::Left) {
+                        on_tail_move(
+                            UiAction::LoginSetCursor {
+                                field,
+                                index: len,
+                                extend: true,
+                            },
+                            win,
+                            cx,
+                        );
+                    }
+                }),
+        );
     }
 
     div()
