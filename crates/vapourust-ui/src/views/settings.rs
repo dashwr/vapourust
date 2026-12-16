@@ -102,6 +102,10 @@ pub struct SettingsState {
     pub selected_drive: usize,
     pub drives: Vec<DriveInfo>,
     pub toggles: std::collections::BTreeMap<String, bool>,
+    pub account_name: String,
+    pub account_status: String,
+    pub account_avatar: Option<std::path::PathBuf>,
+    pub friend_code: String,
 }
 
 impl SettingsState {
@@ -139,6 +143,10 @@ impl Default for SettingsState {
                 },
             ],
             toggles: std::collections::BTreeMap::new(),
+            account_name: "Not signed in".to_string(),
+            account_status: "Offline".to_string(),
+            account_avatar: None,
+            friend_code: "—".to_string(),
         }
     }
 }
@@ -239,7 +247,7 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
     }
 
     let content = match state.active_section {
-        SettingsSection::Account => render_account(colors, on_action),
+        SettingsSection::Account => render_account(state, colors, on_action),
         SettingsSection::FriendsAndChat => render_friends_and_chat(state, colors, on_action),
         SettingsSection::Security => render_security(colors, on_action),
         SettingsSection::Interface => render_interface(state, colors, on_action),
@@ -299,7 +307,7 @@ fn section_header(title: &'static str, colors: &ThemeColors) -> Div {
         .child(title)
 }
 
-fn info_row(label: &'static str, value: &'static str, colors: &ThemeColors) -> Div {
+fn info_row(label: &'static str, value: impl Into<SharedString>, colors: &ThemeColors) -> Div {
     div()
         .w_full()
         .px(px(16.0))
@@ -323,7 +331,7 @@ fn info_row(label: &'static str, value: &'static str, colors: &ThemeColors) -> D
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(colors.text_primary))
-                .child(value),
+                .child(value.into()),
         )
 }
 
@@ -369,8 +377,40 @@ fn interactive_bento_tile(
         )
 }
 
-fn render_account(colors: &ThemeColors, on_action: &OnAction) -> Div {
+fn render_account(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
     let on_profile = on_action.clone();
+    let status_color = if state.account_status == "Offline" {
+        colors.text_muted
+    } else if state.account_status == "In-Game" {
+        colors.play_green
+    } else {
+        colors.status_online
+    };
+    let mut avatar_box = div()
+        .w(px(48.0))
+        .h(px(48.0))
+        .rounded(px(6.0))
+        .bg(rgb(colors.bg_elevated))
+        .border_1()
+        .border_color(rgb(status_color))
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center();
+    if let Some(ref avatar_path) = state.account_avatar {
+        avatar_box = avatar_box.child(
+            gpui::img(avatar_path.clone())
+                .w_full()
+                .h_full()
+                .object_fit(gpui::ObjectFit::Cover),
+        );
+    } else {
+        avatar_box = avatar_box.child(icon_svg(
+            IconId::SteamAvatarDefault,
+            44.0,
+            colors.text_secondary,
+        ));
+    }
 
     div()
         .flex()
@@ -395,24 +435,7 @@ fn render_account(colors: &ThemeColors, on_action: &OnAction) -> Div {
                         .flex_row()
                         .items_center()
                         .gap(px(12.0))
-                        .child(
-                            div()
-                                .w(px(48.0))
-                                .h(px(48.0))
-                                .rounded(px(6.0))
-                                .bg(rgb(colors.bg_elevated))
-                                .border_1()
-                                .border_color(rgb(colors.status_online))
-                                .overflow_hidden()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_svg(
-                                    IconId::SteamAvatarDefault,
-                                    44.0,
-                                    colors.text_secondary,
-                                )),
-                        )
+                        .child(avatar_box)
                         .child(
                             div()
                                 .flex()
@@ -423,13 +446,13 @@ fn render_account(colors: &ThemeColors, on_action: &OnAction) -> Div {
                                         .text_base()
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(rgb(colors.text_primary))
-                                        .child("dasher"),
+                                        .child(state.account_name.clone()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(colors.status_online))
-                                        .child("Online"),
+                                        .text_color(rgb(status_color))
+                                        .child(state.account_status.clone()),
                                 ),
                         ),
                 )
@@ -495,8 +518,12 @@ fn render_account(colors: &ThemeColors, on_action: &OnAction) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(info_row("Friend Code", "000000000", colors))
-                .child(info_row("Email Address", "dasher@example.invalid", colors))
+                .child(info_row("Friend Code", state.friend_code.clone(), colors))
+                .child(info_row(
+                    "Session Status",
+                    state.account_status.clone(),
+                    colors,
+                ))
                 .child(info_row("VAC Status", "No VAC Bans on account", colors)),
         )
 }

@@ -57,7 +57,7 @@ pub fn render_webview_panel(
     let title = match nav {
         NavTab::Store => "Steam Store",
         NavTab::Community => "Steam Community",
-        NavTab::Profile => "dasher Profile",
+        NavTab::Profile => "Profile",
         _ => "Steam Web",
     };
 

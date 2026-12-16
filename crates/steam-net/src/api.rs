@@ -127,8 +127,9 @@ pub fn parse_player_summaries_json(json_str: &str) -> Result<Vec<SteamPlayerSumm
     let players = v
         .get("response")
         .and_then(|r| r.get("players"))
+        .or_else(|| v.get("players"))
         .and_then(|p| p.as_array())
-        .ok_or_else(|| "missing response.players array".to_owned())?;
+        .ok_or_else(|| "missing players array".to_owned())?;
 
     let mut out = Vec::with_capacity(players.len());
     for p in players {
@@ -605,7 +606,7 @@ pub fn fetch_player_summaries_live(
         let ids: Vec<String> = chunk.iter().map(u64::to_string).collect();
         let joined = ids.join(",");
         let url = format!(
-            "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?access_token={access_token}&steamids={joined}"
+            "https://api.steampowered.com/ISteamUserOAuth/GetUserSummaries/v1/?access_token={access_token}&steamids={joined}"
         );
         let body = curl_get(&url)?;
         all.extend(parse_player_summaries_json(&body)?);
@@ -758,6 +759,12 @@ mod tests {
         assert_eq!(players[0].persona_state, 1);
         assert_eq!(players[0].game_extra_info.as_deref(), Some("Portal 2"));
         assert_eq!(players[0].game_id, Some(620));
+
+        let oauth_json = r#"{"players":[{"steamid":"76561198000000002","personaname":"player_two","avatarmedium":"https://example.com/b.jpg","personastate":0}]}"#;
+        let oauth_players = parse_player_summaries_json(oauth_json).expect("oauth parse");
+        assert_eq!(oauth_players.len(), 1);
+        assert_eq!(oauth_players[0].persona_name, "player_two");
+        assert_eq!(oauth_players[0].avatar_url, "https://example.com/b.jpg");
     }
 
     #[test]

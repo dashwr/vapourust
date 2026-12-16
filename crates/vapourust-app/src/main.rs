@@ -128,10 +128,26 @@ impl VapourustShell {
         let mut config = config;
         config.mode = AppMode::Deck;
 
-        let settings = SettingsState {
+        let mut settings = SettingsState {
             active_theme: config.theme_id.clone(),
             ..Default::default()
         };
+        let mut deck_mode = DeckModeState::default();
+        if let Some(ref session) = active_session {
+            settings.account_name = saved_account
+                .clone()
+                .unwrap_or_else(|| session.account_name.clone());
+            settings.account_status = initial_user_status.clone();
+            settings.friend_code = (session.steam_id & 0xFFFF_FFFF).to_string();
+            let cached_avatar = paths
+                .cache_dir
+                .join("avatars")
+                .join(format!("{}.jpg", session.steam_id));
+            if cached_avatar.exists() {
+                deck_mode.user_avatar = Some(cached_avatar.clone());
+                settings.account_avatar = Some(cached_avatar);
+            }
+        }
         let ui_sounds_enabled = settings.ui_sounds_enabled;
 
         let is_test_mode = std::env::var_os("VAPOURUST_TEST_MODE").is_some();
@@ -157,7 +173,7 @@ impl VapourustShell {
             library,
             game_detail: GameDetailState::default(),
             settings,
-            deck_mode: DeckModeState::default(),
+            deck_mode,
             friends,
             roster,
             chat,
@@ -217,6 +233,7 @@ impl VapourustShell {
         if session.refresh_token.is_empty() || session.steam_id == 0 {
             return;
         }
+        let cache_dir = self.paths.cache_dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let now_unix = std::time::SystemTime::now()
@@ -252,6 +269,34 @@ impl VapourustShell {
                     .ok()
                     .and_then(|v| v.into_iter().next());
 
+            let own_avatar_path = own_summary.as_ref().and_then(|me| {
+                if me.avatar_url.is_empty() {
+                    return None;
+                }
+                let avatars_dir = cache_dir.join("avatars");
+                let _ = std::fs::create_dir_all(&avatars_dir);
+                let final_path = avatars_dir.join(format!("{}.jpg", session.steam_id));
+                let tmp_path = avatars_dir.join(format!("{}.jpg.tmp", session.steam_id));
+                let ok = std::process::Command::new("curl")
+                    .args([
+                        "-fsSL",
+                        "--max-time",
+                        "8",
+                        "-o",
+                        &tmp_path.to_string_lossy(),
+                        &me.avatar_url,
+                    ])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok && tmp_path.exists() {
+                    let _ = std::fs::rename(&tmp_path, &final_path);
+                } else {
+                    let _ = std::fs::remove_file(&tmp_path);
+                }
+                final_path.exists().then_some(final_path)
+            });
+
             let friend_ids = steam_net::api::fetch_friend_ids_live(access_token, session.steam_id)
                 .unwrap_or_default();
             let friend_summaries = if friend_ids.is_empty() {
@@ -270,6 +315,7 @@ impl VapourustShell {
             let _ = tx.send((
                 session,
                 own_summary,
+                own_avatar_path,
                 friend_summaries,
                 owned_games,
                 recent_games,
@@ -284,15 +330,18 @@ impl VapourustShell {
                 if let Ok((
                     updated_session,
                     own_summary,
+                    own_avatar_path,
                     mut friend_summaries,
                     owned_games,
                     recent_games,
                 )) = rx.try_recv()
                 {
                     let _ = this.update(cx, |shell, cx| {
+                        shell.settings.friend_code =
+                            (updated_session.steam_id & 0xFFFF_FFFF).to_string();
                         shell.active_session = Some(updated_session);
                         if let Some(me) = own_summary {
-                            shell.login.username = me.persona_name;
+                            shell.login.username = me.persona_name.clone();
                             shell.user_status = if me.game_extra_info.is_some() {
                                 "In-Game".to_string()
                             } else if me.persona_state > 0 {
@@ -300,6 +349,14 @@ impl VapourustShell {
                             } else {
                                 "Offline".to_string()
                             };
+                            shell.settings.account_name = me.persona_name.clone();
+                            shell.settings.account_status = shell.user_status.clone();
+                            shell.friends.my_name = me.persona_name.clone();
+                            shell.roster.set_my_persona_name(&me.persona_name);
+                        }
+                        if let Some(avatar_path) = own_avatar_path {
+                            shell.deck_mode.user_avatar = Some(avatar_path.clone());
+                            shell.settings.account_avatar = Some(avatar_path);
                         }
                         if !friend_summaries.is_empty() {
                             friend_summaries.sort_by_key(|f| {
@@ -407,7 +464,6 @@ impl VapourustShell {
         if std::env::var_os("VAPOURUST_TEST_MODE").is_some() {
             return;
         }
-        let cache_dir = self.paths.cache_dir.clone();
         let steam_root = self.steam_root.clone();
         let top_games: Vec<(
             u32,
@@ -437,6 +493,7 @@ impl VapourustShell {
             .map(|g| g.app_id)
             .collect();
 
+        let cache_dir = self.paths.cache_dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let now_unix = std::time::SystemTime::now()
@@ -2335,7 +2392,15 @@ impl VapourustShell {
                             .hover(|s| s.bg(rgb(c.bg_elevated)))
                             .on_click(move |_, w, app| act(UiAction::OpenLogin, w, app))
                             .child(icon_svg(IconId::SteamAvatarDefault, 16.0, c.text_primary))
-                            .child(SharedString::from(format!("dasher ({})", self.user_status)))
+                            .child(SharedString::from(format!(
+                                "{} ({})",
+                                if self.login.username.is_empty() {
+                                    "Account"
+                                } else {
+                                    &self.login.username
+                                },
+                                self.user_status
+                            )))
                     }),
             );
 

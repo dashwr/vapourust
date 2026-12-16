@@ -1377,7 +1377,7 @@ fn render_quick_access_overlay(
                     .text_color(rgb(colors.bg_window))
                     .cursor_pointer()
                     .on_click(move |_ev, win, cx| {
-                        on_open_friends(UiAction::SetNav(crate::actions::NavTab::Friends), win, cx);
+                        on_open_friends(UiAction::SetDeckPage(DeckPage::Friends), win, cx);
                     })
                     .child("Open Friends & Chat"),
             );

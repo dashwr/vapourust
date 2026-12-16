@@ -47,6 +47,7 @@ pub struct FriendsViewState {
     pub selected_idx: usize,
     pub draft_message: String,
     pub messages: Vec<(String, String)>,
+    pub my_name: String,
 }
 
 impl FriendsViewState {
@@ -82,6 +83,7 @@ impl FriendsViewState {
                     "Launching now, give me two minutes.".to_string(),
                 ),
             ],
+            my_name: "dasher".to_string(),
         }
     }
 }
@@ -223,7 +225,7 @@ pub fn render_friends_view(
         );
     } else {
         for (sender, body) in &state.messages {
-            let sender_color = if sender == "dasher" {
+            let sender_color = if !state.my_name.is_empty() && sender == &state.my_name {
                 colors.accent
             } else {
                 chat_header_color
