@@ -289,6 +289,59 @@ pub fn verify_game_integrity(app_id: u32, library_drive: &Path) -> IntegrityRepo
     }
 }
 
+/// Ensures standard `steamapps` subdirectories exist and returns the count of valid `.acf` manifests.
+pub fn repair_library_folder(library_drive: &Path) -> Result<usize, String> {
+    let steamapps = library_drive.join("steamapps");
+    for sub in ["common", "downloading", "temp", "shadercache", "compatdata"] {
+        fs::create_dir_all(steamapps.join(sub))
+            .map_err(|e| format!("failed to create steamapps/{sub}: {e}"))?;
+    }
+    let mut valid_manifests = 0usize;
+    if let Ok(entries) = fs::read_dir(&steamapps) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("acf") {
+                if let Ok(text) = fs::read_to_string(&path) {
+                    if parse_vdf(&text).is_ok() {
+                        valid_manifests += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(valid_manifests)
+}
+
+/// Safely uninstalls an app from `library_drive`, removing its install directory and `.acf` manifest.
+pub fn uninstall_game(app_id: u32, library_drive: &Path) -> Result<u64, String> {
+    let steamapps = library_drive.join("steamapps");
+    let manifest_path = steamapps.join(format!("appmanifest_{app_id}.acf"));
+    let mut freed_bytes = 0u64;
+
+    if manifest_path.is_file() {
+        if let Ok(text) = fs::read_to_string(&manifest_path) {
+            if let Some(dir_name) = extract_install_dir(&text) {
+                let install_dir = steamapps.join("common").join(dir_name);
+                if install_dir.is_dir() {
+                    let mut files = 0;
+                    let mut empty = 0;
+                    walk_files(&install_dir, &mut files, &mut empty, &mut freed_bytes);
+                    fs::remove_dir_all(&install_dir)
+                        .map_err(|e| format!("failed to remove install dir: {e}"))?;
+                }
+            }
+        }
+        fs::remove_file(&manifest_path).map_err(|e| format!("failed to remove manifest: {e}"))?;
+    }
+
+    let compat_dir = steamapps.join("compatdata").join(app_id.to_string());
+    if compat_dir.is_dir() {
+        let _ = fs::remove_dir_all(&compat_dir);
+    }
+
+    Ok(freed_bytes)
+}
+
 fn extract_install_dir(manifest: &str) -> Option<String> {
     let doc = parse_vdf(manifest).ok()?;
     let (_, app_state) = doc
@@ -471,5 +524,27 @@ mod tests {
         assert!(report.is_valid());
         assert_eq!(report.files_checked, 1);
         assert_eq!(report.empty_files, 0);
+    }
+
+    #[test]
+    fn repair_and_uninstall_game_work() {
+        let dir = TempDir::new().unwrap();
+        let common = dir.path().join("steamapps/common/TestGame");
+        fs::create_dir_all(&common).unwrap();
+        fs::write(common.join("data.pak"), vec![7u8; 2048]).unwrap();
+        fs::write(
+            dir.path().join("steamapps/appmanifest_999.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"999\"\n\t\"installdir\"\t\t\"TestGame\"\n}\n",
+        )
+        .unwrap();
+
+        let count = repair_library_folder(dir.path()).unwrap();
+        assert_eq!(count, 1);
+        assert!(dir.path().join("steamapps/shadercache").is_dir());
+
+        let freed = uninstall_game(999, dir.path()).unwrap();
+        assert_eq!(freed, 2048);
+        assert!(!common.exists());
+        assert!(!dir.path().join("steamapps/appmanifest_999.acf").exists());
     }
 }

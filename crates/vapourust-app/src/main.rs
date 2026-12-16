@@ -54,6 +54,7 @@ struct VapourustShell {
     show_settings: bool,
     show_login: bool,
     confirm_sign_out: bool,
+    confirm_uninstall: Option<(u32, String)>,
     user_status: String,
     status_toast: Option<String>,
     notice: Option<(String, String)>,
@@ -174,6 +175,7 @@ impl VapourustShell {
             show_settings: false,
             show_login: initial_show_login,
             confirm_sign_out: false,
+            confirm_uninstall: None,
             user_status: initial_user_status,
             status_toast: None,
             notice: None,
@@ -1200,10 +1202,14 @@ impl VapourustShell {
                     }
                     MenuAction::UninstallGame(app_id) => {
                         self.sound.play(UiSound::Notice);
-                        self.notice = Some((
-                            "Uninstall Game (Stage 06)".to_string(),
-                            format!("Uninstalling app {app_id} safely from SteamLibrary is scheduled for Stage 06."),
-                        ));
+                        let game_name = self
+                            .library
+                            .games
+                            .iter()
+                            .find(|g| g.app_id == app_id)
+                            .map(|g| g.name.clone())
+                            .unwrap_or_else(|| format!("App {app_id}"));
+                        self.confirm_uninstall = Some((app_id, game_name));
                     }
                     MenuAction::AttachImage => {
                         self.sound.play(UiSound::Confirm);
@@ -1716,6 +1722,109 @@ impl VapourustShell {
                 self.sound.play(UiSound::Nav);
                 self.settings.selected_drive = idx;
             }
+            UiAction::AddStorageDrive => {
+                self.sound.play(UiSound::Confirm);
+                let steam_root = self.steam_root.clone();
+                cx.spawn(async move |this, cx| {
+                    let picked = cx
+                        .background_executor()
+                        .spawn(async move { pick_directory_dialog() })
+                        .await;
+                    if let Some(folder) = picked {
+                        if let Some(root) = &steam_root {
+                            let vdf_path = root.join("steamapps/libraryfolders.vdf");
+                            let _ =
+                                steam_local::storage::add_library_drive(&vdf_path, &folder, None);
+                        }
+                        let bd = steam_local::storage::compute_storage_breakdown(&folder);
+                        let used_gb = bd.used_bytes() as f64 / (1024.0 * 1024.0 * 1024.0);
+                        let app_count =
+                            steam_local::storage::repair_library_folder(&folder).unwrap_or(0);
+                        let _ = this.update(cx, |shell, cx| {
+                            shell
+                                .settings
+                                .drives
+                                .push(vapourust_ui::views::settings::DriveInfo {
+                                    label: folder.to_string_lossy().to_string(),
+                                    used_label: format!("{used_gb:.1} GB used"),
+                                    used_ratio: 0.25,
+                                    app_count,
+                                });
+                            shell.settings.selected_drive =
+                                shell.settings.drives.len().saturating_sub(1);
+                            shell.status_toast =
+                                Some(format!("Added Steam library {}", folder.display()));
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+            UiAction::RepairStorageDrive(idx) => {
+                self.sound.play(UiSound::Confirm);
+                if let Some(drive) = self.settings.drives.get_mut(idx) {
+                    let path = std::path::PathBuf::from(&drive.label);
+                    match steam_local::storage::repair_library_folder(&path) {
+                        Ok(count) => {
+                            drive.app_count = count;
+                            self.notice = Some((
+                                "Library Folder Repaired".to_string(),
+                                format!(
+                                    "Verified steamapps structure at {} ({count} valid app manifests).",
+                                    drive.label
+                                ),
+                            ));
+                        }
+                        Err(e) => {
+                            self.notice = Some((
+                                "Repair Failed".to_string(),
+                                format!("Could not repair {}: {e}", drive.label),
+                            ));
+                        }
+                    }
+                }
+            }
+            UiAction::ConfirmUninstallGame(app_id) => {
+                self.sound.play(UiSound::Confirm);
+                self.confirm_uninstall = None;
+                let drive_path = self
+                    .local_index
+                    .as_ref()
+                    .and_then(|idx| idx.games.iter().find(|g| g.app_id == app_id))
+                    .map(|g| g.library_folder.clone())
+                    .or_else(|| {
+                        self.settings
+                            .drives
+                            .first()
+                            .map(|d| std::path::PathBuf::from(&d.label))
+                    });
+                if let Some(path) = drive_path {
+                    match steam_local::storage::uninstall_game(app_id, &path) {
+                        Ok(freed) => {
+                            if let Some(g) =
+                                self.library.games.iter_mut().find(|g| g.app_id == app_id)
+                            {
+                                g.installed = false;
+                                g.size_label = "Not installed".to_string();
+                            }
+                            if let Some(idx) = self.local_index.as_mut() {
+                                idx.games.retain(|g| g.app_id != app_id);
+                            }
+                            let freed_gb = freed as f64 / (1024.0 * 1024.0 * 1024.0);
+                            self.status_toast = Some(format!(
+                                "Uninstalled app {app_id} ({freed_gb:.2} GB freed)."
+                            ));
+                        }
+                        Err(e) => {
+                            self.notice = Some(("Uninstall Failed".to_string(), e));
+                        }
+                    }
+                }
+            }
+            UiAction::CancelUninstallGame => {
+                self.sound.play(UiSound::Back);
+                self.confirm_uninstall = None;
+            }
             UiAction::SelectFriend(idx) => {
                 self.sound.play(UiSound::Nav);
                 self.friends.selected_idx = idx;
@@ -1936,6 +2045,17 @@ impl Render for VapourustShell {
                 "Sign Out",
                 UiAction::ConfirmSignOut,
                 UiAction::CancelSignOut,
+                c,
+                &on_action,
+            ));
+        }
+        if let Some((app_id, game_name)) = &self.confirm_uninstall {
+            deck_root = deck_root.child(render_confirm_modal(
+                "Uninstall Game",
+                &format!("Remove {game_name} and all local game files from disk?"),
+                "Uninstall",
+                UiAction::ConfirmUninstallGame(*app_id),
+                UiAction::CancelUninstallGame,
                 c,
                 &on_action,
             ));
