@@ -138,6 +138,10 @@ pub enum UiAction {
     ToggleControllerGlyphsPreview,
     SetFpsCorner(usize),
     SelectDrive(usize),
+    AddStorageDrive,
+    RepairStorageDrive(usize),
+    ConfirmUninstallGame(u32),
+    CancelUninstallGame,
 
     // Friends & Login
     SelectFriend(usize),

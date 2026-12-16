@@ -1129,14 +1129,51 @@ fn render_storage(state: &SettingsState, colors: &ThemeColors, on_action: &OnAct
                         ),
                 ),
         )
-        .child(
+        .child({
+            let on_add = on_action.clone();
+            let on_repair = on_action.clone();
+            let selected_idx = state.selected_drive;
             div()
                 .flex()
                 .flex_row()
                 .gap(px(12.0))
-                .child(unimplemented_button("Add Drive", colors))
-                .child(unimplemented_button("Repair Library Folder", colors)),
-        )
+                .child(
+                    div()
+                        .id("storage-add-drive")
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(colors.accent))
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.bg_window))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .on_click(move |_ev, win, cx| {
+                            on_add(UiAction::AddStorageDrive, win, cx);
+                        })
+                        .child("Add Drive"),
+                )
+                .child(
+                    div()
+                        .id("storage-repair-folder")
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(colors.bg_surface_alt))
+                        .border_1()
+                        .border_color(rgb(colors.bg_elevated))
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.text_primary))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+                        .on_click(move |_ev, win, cx| {
+                            on_repair(UiAction::RepairStorageDrive(selected_idx), win, cx);
+                        })
+                        .child("Repair Library Folder"),
+                )
+        })
 }
 
 fn render_accessibility(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
