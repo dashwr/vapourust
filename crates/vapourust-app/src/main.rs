@@ -1523,6 +1523,7 @@ struct LoginWindow {
     sound: SoundPlayer,
     qr_session_seq: u64,
     pending_cred_auth: Option<(u64, String, u64, u32)>,
+    authenticated_account: Option<String>,
     focus_handle: gpui::FocusHandle,
 }
 
@@ -1587,6 +1588,7 @@ impl LoginWindow {
             sound: SoundPlayer::with_steam_root(true, steam_root),
             qr_session_seq: 0,
             pending_cred_auth: None,
+            authenticated_account: None,
             focus_handle,
         }
     }
@@ -1667,7 +1669,7 @@ impl LoginWindow {
                     {
                         let _ = this.update(cx, |win, cx| {
                             if win.qr_session_seq == seq {
-                                persist_session_marker(&win.paths.config_dir, &account);
+                                win.authenticated_account = Some(account.clone());
                                 win.login.username = account;
                                 win.login.step = LoginStep::LibrarySetup;
                                 win.login.status_text.clear();
@@ -1882,10 +1884,8 @@ impl LoginWindow {
                                                     (poll.account_name, poll.refresh_token)
                                                 {
                                                     let _ = this.update(cx, |win, cx| {
-                                                        persist_session_marker(
-                                                            &win.paths.config_dir,
-                                                            &acc,
-                                                        );
+                                                        win.authenticated_account =
+                                                            Some(acc.clone());
                                                         win.login.username = acc;
                                                         win.login.step = LoginStep::LibrarySetup;
                                                         win.login.error_text = None;
@@ -1916,7 +1916,7 @@ impl LoginWindow {
                                                 let acc = p
                                                     .account_name
                                                     .unwrap_or_else(|| win.login.username.clone());
-                                                persist_session_marker(&win.paths.config_dir, &acc);
+                                                win.authenticated_account = Some(acc.clone());
                                                 win.login.username = acc;
                                                 win.login.step = LoginStep::LibrarySetup;
                                             } else {
@@ -1984,7 +1984,7 @@ impl LoginWindow {
                                             let acc = poll
                                                 .account_name
                                                 .unwrap_or_else(|| win.login.username.clone());
-                                            persist_session_marker(&win.paths.config_dir, &acc);
+                                            win.authenticated_account = Some(acc.clone());
                                             win.login.username = acc;
                                             win.login.step = LoginStep::LibrarySetup;
                                         }
@@ -2015,7 +2015,7 @@ impl LoginWindow {
                 self.sound.play(UiSound::Confirm);
                 if let Some(account) = self.login.detected_steam_account.clone() {
                     self.login.username = account.clone();
-                    persist_session_marker(&self.paths.config_dir, &account);
+                    self.authenticated_account = Some(account);
                     self.login.step = LoginStep::LibrarySetup;
                     self.resize_for_state(window);
                 }
@@ -2029,6 +2029,9 @@ impl LoginWindow {
             }
             UiAction::LoginConfirmLibrary => {
                 self.sound.play(UiSound::Confirm);
+                if let Some(account) = self.authenticated_account.as_deref() {
+                    persist_session_marker(&self.paths.config_dir, account);
+                }
                 let init_paths = self.paths.clone();
                 let init_cfg = self.config.clone();
                 let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
