@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "=== building vapourust-app and vapourust-webview (release) ==="
-CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" cargo build --release -p vapourust-app -p vapourust-webview --bin vapourust-web
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" cargo build --release --bin vapourust-app --bin vapourust-web
 
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/.local/share/applications"

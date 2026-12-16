@@ -2815,7 +2815,13 @@ fn main() {
                         app_id: Some("vapourust".to_string()),
                         ..Default::default()
                     },
-                    move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
+                    move |_, cx| {
+                        cx.new(|cx| {
+                            let mut shell = VapourustShell::new(init_paths, init_cfg);
+                            shell.sync_steam_account(cx);
+                            shell
+                        })
+                    },
                 );
                 cx.spawn(async move |cx| {
                     if let Err(err) = opening.await {
