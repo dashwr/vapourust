@@ -706,7 +706,8 @@ impl VapourustShell {
             | UiAction::LoginConfirmLibrary
             | UiAction::LoginFocusField(_)
             | UiAction::LoginSetCursor { .. }
-            | UiAction::LoginSelectAll(_) => {}
+            | UiAction::LoginSelectAll(_)
+            | UiAction::LoginAddLibraryFolder => {}
             UiAction::LoginSignOut => {
                 self.sound.play(UiSound::Nav);
                 let _ = std::fs::remove_file(self.paths.config_dir.join("session.toml"));
@@ -1518,6 +1519,7 @@ struct LoginWindow {
     config: AppConfig,
     colors: vapourust_ui::theme::ThemeColors,
     login: LoginViewState,
+    steam_root: Option<std::path::PathBuf>,
     sound: SoundPlayer,
     qr_session_seq: u64,
     pending_cred_auth: Option<(u64, String, u64, u32)>,
@@ -1551,6 +1553,18 @@ impl LoginWindow {
             }
         };
 
+        let scanned_roots =
+            steam_local::discovery::scan_mounted_steam_libraries(steam_root.as_deref());
+        let detected_libraries: Vec<(String, usize)> = scanned_roots
+            .iter()
+            .map(|root| {
+                (
+                    root.display().to_string(),
+                    count_games_in_library_root(root),
+                )
+            })
+            .collect();
+
         Self {
             paths,
             config,
@@ -1565,9 +1579,11 @@ impl LoginWindow {
                 status_text: "Requesting QR from Steam...".to_string(),
                 detected_steam_account: detected_account,
                 detected_steam_library,
+                detected_libraries,
                 remember_me: true,
                 ..LoginViewState::default()
             },
+            steam_root: steam_root.clone(),
             sound: SoundPlayer::with_steam_root(true, steam_root),
             qr_session_seq: 0,
             pending_cred_auth: None,
@@ -1676,7 +1692,10 @@ impl LoginWindow {
                 }
             }
             LoginStep::SteamGuard => (480.0, 356.0),
-            LoginStep::LibrarySetup => (520.0, 310.0),
+            LoginStep::LibrarySetup => {
+                let extra = (self.login.detected_libraries.len().min(5) as f32) * 32.0;
+                (540.0, 270.0 + extra)
+            }
         };
         if self.login.error_text.is_some() {
             h += 38.0;
@@ -1731,6 +1750,39 @@ impl LoginWindow {
                 self.focus_handle.focus(window, cx);
                 self.active_field_mut().select_all();
                 cx.notify();
+            }
+            UiAction::LoginAddLibraryFolder => {
+                self.sound.play(UiSound::Confirm);
+                let win_handle = window.window_handle();
+                let steam_root = self.steam_root.clone();
+                cx.spawn(async move |this, cx| {
+                    let picked = cx
+                        .background_executor()
+                        .spawn(async move { pick_directory_dialog() })
+                        .await;
+                    if let Some(path) = picked {
+                        let count = count_games_in_library_root(&path);
+                        if let Some(root) = steam_root.as_deref() {
+                            let _ = steam_local::storage::add_library_drive(root, &path, None);
+                        }
+                        let path_str = path.display().to_string();
+                        let _ = this.update(cx, |win, cx| {
+                            if !win
+                                .login
+                                .detected_libraries
+                                .iter()
+                                .any(|(p, _)| p == &path_str)
+                            {
+                                win.login.detected_libraries.push((path_str, count));
+                            }
+                            let _ = win_handle.update(cx, |_, window, _| {
+                                win.resize_for_state(window);
+                            });
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
             }
             UiAction::SubmitDemoLogin => {
                 self.sound.play(UiSound::Confirm);
@@ -2397,6 +2449,51 @@ fn load_session_marker(config_dir: &std::path::Path) -> Option<String> {
             let trimmed = rest.trim().trim_matches('"').replace("\\\"", "\"");
             if !trimmed.is_empty() {
                 return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+fn count_games_in_library_root(root: &std::path::Path) -> usize {
+    let steamapps = root.join("steamapps");
+    let Ok(entries) = std::fs::read_dir(steamapps) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let s = name.to_string_lossy();
+            s.starts_with("appmanifest_") && s.ends_with(".acf")
+        })
+        .count()
+}
+
+fn pick_directory_dialog() -> Option<std::path::PathBuf> {
+    if let Ok(out) = std::process::Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--directory",
+            "--title=Select Steam Library Folder",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Some(std::path::PathBuf::from(s));
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("kdialog")
+        .args(["--getexistingdirectory", "~"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Some(std::path::PathBuf::from(s));
             }
         }
     }

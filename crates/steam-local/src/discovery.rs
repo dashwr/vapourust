@@ -110,10 +110,90 @@ pub fn init_fresh_steam_dir(target_root: &Path) -> io::Result<SteamInstall> {
     })
 }
 
+/// Scans a list of mount points (and optional primary Steam root) for Steam library folders.
+///
+/// Checks `<mount>/SteamLibrary`, `<mount>/Steam`, `<mount>/Games/SteamLibrary`, and `<mount>`
+/// itself when `<mount>/steamapps` exists, deduplicating by canonical path.
+pub fn scan_steam_libraries_in_mounts(
+    mounts: &[PathBuf],
+    primary_root: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let mut push_if_valid = |candidate: PathBuf| {
+        if candidate.join("steamapps").is_dir() {
+            let key = fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+            if seen.insert(key) {
+                found.push(candidate);
+            }
+        }
+    };
+
+    if let Some(root) = primary_root {
+        push_if_valid(root.to_path_buf());
+    }
+
+    for mount in mounts {
+        for sub in ["SteamLibrary", "Steam", "Games/SteamLibrary"] {
+            push_if_valid(mount.join(sub));
+        }
+        push_if_valid(mount.clone());
+    }
+
+    found
+}
+
+/// Reads `/proc/mounts` and scans mounted drives for Steam library folders.
+pub fn scan_mounted_steam_libraries(primary_root: Option<&Path>) -> Vec<PathBuf> {
+    let mut mounts = Vec::new();
+    if let Ok(content) = fs::read_to_string("/proc/mounts") {
+        for line in content.lines() {
+            let mut parts = line.split_whitespace();
+            let _dev = parts.next();
+            let Some(mount_point) = parts.next() else {
+                continue;
+            };
+            let Some(fs_type) = parts.next() else {
+                continue;
+            };
+            let is_real_fs = matches!(
+                fs_type,
+                "ext4" | "btrfs" | "xfs" | "ntfs" | "ntfs3" | "fuseblk" | "exfat" | "vfat"
+            );
+            let is_user_mount = mount_point.starts_with("/mnt")
+                || mount_point.starts_with("/media")
+                || mount_point.starts_with("/run/media")
+                || mount_point.starts_with("/home");
+            if is_real_fs || is_user_mount {
+                let decoded = mount_point.replace("\\040", " ");
+                mounts.push(PathBuf::from(decoded));
+            }
+        }
+    }
+    scan_steam_libraries_in_mounts(&mounts, primary_root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn scans_steam_libraries_across_mount_roots() {
+        let drive_a = tempdir().expect("drive a");
+        let drive_b = tempdir().expect("drive b");
+        fs::create_dir_all(drive_a.path().join("SteamLibrary/steamapps")).unwrap();
+        fs::create_dir_all(drive_b.path().join("Steam/steamapps")).unwrap();
+
+        let libs = scan_steam_libraries_in_mounts(
+            &[drive_a.path().to_path_buf(), drive_b.path().to_path_buf()],
+            None,
+        );
+        assert_eq!(libs.len(), 2);
+        assert_eq!(libs[0], drive_a.path().join("SteamLibrary"));
+        assert_eq!(libs[1], drive_b.path().join("Steam"));
+    }
 
     #[test]
     fn discover_existing_custom_path() {
