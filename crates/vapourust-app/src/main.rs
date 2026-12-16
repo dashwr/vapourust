@@ -734,6 +734,9 @@ impl VapourustShell {
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             cmd.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
+        if std::env::var_os("GDK_BACKEND").is_none() {
+            cmd.env("GDK_BACKEND", "x11,wayland");
+        }
         cmd.env(
             "VAPOURUST_URI_QUEUE_FILE",
             self.paths.cache_dir.join("uri_queue.txt"),
@@ -756,13 +759,27 @@ impl VapourustShell {
         };
         match uri {
             SteamUri::Run(app_id) => {
+                let game_name = self
+                    .library
+                    .games
+                    .iter()
+                    .find(|g| g.app_id == app_id)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_else(|| format!("App {app_id}"));
                 let spec = resolve_game_launch_spec(
                     app_id,
                     self.local_index.as_ref(),
                     self.steam_root.as_deref(),
                 );
-                let _ = self.process_manager.launch(&spec);
-                self.status_toast = Some(format!("Launching app {app_id}"));
+                match self.process_manager.launch(&spec) {
+                    Ok(()) => {
+                        self.status_toast = Some(format!("Running {game_name}..."));
+                    }
+                    Err(err) => {
+                        self.notice =
+                            Some((format!("Failed to launch {game_name}"), err.to_string()));
+                    }
+                }
             }
             SteamUri::Install(app_id) | SteamUri::GameDetails(app_id) => {
                 self.library.selected_app_id = Some(app_id);
