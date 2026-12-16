@@ -1421,7 +1421,7 @@ fn render_quick_access_overlay(
                     "Refresh Library",
                     UiAction::SetNav(crate::actions::NavTab::Library),
                 ),
-                ("Sign Out", UiAction::OpenLogin),
+                ("Sign Out", UiAction::RequestSignOut),
             ];
             for (idx, (label, act)) in qam_btns.into_iter().enumerate() {
                 let on_b = match idx {

@@ -17,7 +17,7 @@ use steam_social::friends::FriendsRoster;
 use tracing_subscriber::EnvFilter;
 use vapourust_ui::actions::{GameWebRoute, NavTab, OnAction, UiAction};
 use vapourust_ui::artwork::resolve_game_artwork;
-use vapourust_ui::components::{render_notice_modal, render_window_titlebar};
+use vapourust_ui::components::{render_confirm_modal, render_notice_modal, render_window_titlebar};
 use vapourust_ui::controller::has_connected_controller;
 use vapourust_ui::icons::{icon_svg, IconId};
 use vapourust_ui::menus::{render_menu_overlay, MenuAction, MenuId, MenuState};
@@ -50,6 +50,7 @@ struct VapourustShell {
     menus: MenuState,
     show_settings: bool,
     show_login: bool,
+    confirm_sign_out: bool,
     user_status: String,
     status_toast: Option<String>,
     notice: Option<(String, String)>,
@@ -168,6 +169,7 @@ impl VapourustShell {
             menus: MenuState::default(),
             show_settings: false,
             show_login: initial_show_login,
+            confirm_sign_out: false,
             user_status: initial_user_status,
             status_toast: None,
             notice: None,
@@ -609,6 +611,13 @@ impl VapourustShell {
             std::process::Command::new("vapourust-web")
         };
         cmd.arg("--url").arg(&url).arg("--title").arg(&title);
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            cmd.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        cmd.env(
+            "VAPOURUST_URI_QUEUE_FILE",
+            self.paths.cache_dir.join("uri_queue.txt"),
+        );
         if let Some(session) = &self.active_session {
             cmd.env("VAPOURUST_WEB_STEAM_ID", session.steam_id.to_string());
             if let Some(token) = &session.access_token {
@@ -618,6 +627,97 @@ impl VapourustShell {
         if cmd.spawn().is_err() {
             let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
         }
+    }
+
+    fn handle_steam_uri(&mut self, raw: &str, cx: &mut Context<Self>) {
+        use vapourust_webview::session_bridge::{parse_steam_uri, SteamUri};
+        let Some(uri) = parse_steam_uri(raw.trim()) else {
+            return;
+        };
+        match uri {
+            SteamUri::Run(app_id) => {
+                let spec = resolve_game_launch_spec(
+                    app_id,
+                    self.local_index.as_ref(),
+                    self.steam_root.as_deref(),
+                );
+                let _ = self.process_manager.launch(&spec);
+                self.status_toast = Some(format!("Launching app {app_id}"));
+            }
+            SteamUri::Install(app_id) | SteamUri::GameDetails(app_id) => {
+                self.library.selected_app_id = Some(app_id);
+                let prev = self.deck_mode.page;
+                self.deck_history.push(prev);
+                self.deck_mode.page = DeckPage::GameDetail(app_id);
+                self.deck_mode.can_go_back = !self.deck_history.is_empty();
+                self.status_toast = Some(format!("Opened app {app_id}"));
+            }
+            SteamUri::Store(app_id) => {
+                self.open_web_window(
+                    format!("Store ({app_id})"),
+                    format!("https://store.steampowered.com/app/{app_id}/"),
+                    cx,
+                );
+            }
+            SteamUri::OpenFriends => {
+                self.deck_mode.page = DeckPage::Friends;
+            }
+            SteamUri::OpenSettings => {
+                self.show_settings = true;
+                self.deck_mode.page = DeckPage::Settings;
+            }
+            SteamUri::OpenDownloads => {
+                self.deck_mode.page = DeckPage::Downloads;
+            }
+            SteamUri::OpenProfile => {
+                self.open_web_window(
+                    "Steam Profile".to_string(),
+                    "https://steamcommunity.com/my/profile".to_string(),
+                    cx,
+                );
+            }
+            SteamUri::OpenLibrary => {
+                self.deck_mode.page = DeckPage::Library;
+            }
+            SteamUri::OpenUrl(url) => {
+                self.open_web_window("Steam Web".to_string(), url, cx);
+            }
+            SteamUri::Unknown(u) => {
+                self.status_toast = Some(format!("Unhandled Steam URI: {u}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_uri_queue_poller(&mut self, cx: &mut Context<Self>) {
+        let queue_path = self.paths.cache_dir.join("uri_queue.txt");
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            if let Ok(contents) = std::fs::read_to_string(&queue_path) {
+                if !contents.trim().is_empty() {
+                    let _ = std::fs::write(&queue_path, "");
+                    let lines: Vec<String> = contents
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .map(ToString::to_string)
+                        .collect();
+                    let ok = this
+                        .update(cx, |shell, cx| {
+                            for line in lines {
+                                shell.handle_steam_uri(&line, cx);
+                            }
+                        })
+                        .is_ok();
+                    if !ok {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     #[allow(dead_code)]
@@ -659,6 +759,14 @@ impl VapourustShell {
                 self.show_login = false;
                 self.menus.close();
                 self.webview.close();
+                self.deck_mode.quick_access_open = false;
+                self.deck_mode.steam_menu_open = false;
+                if self.deck_mode.page != DeckPage::Settings {
+                    let prev = self.deck_mode.page;
+                    self.deck_history.push(prev);
+                    self.deck_mode.page = DeckPage::Settings;
+                }
+                self.deck_mode.can_go_back = !self.deck_history.is_empty();
             }
             UiAction::CloseSettings => {
                 self.sound.play(UiSound::Back);
@@ -680,6 +788,74 @@ impl VapourustShell {
             UiAction::CloseLogin => {
                 self.sound.play(UiSound::Back);
                 self.show_login = false;
+            }
+            UiAction::RequestSignOut => {
+                self.sound.play(UiSound::Nav);
+                self.confirm_sign_out = true;
+                self.deck_mode.quick_access_open = false;
+                self.deck_mode.steam_menu_open = false;
+                self.menus.close();
+            }
+            UiAction::CancelSignOut => {
+                self.sound.play(UiSound::Back);
+                self.confirm_sign_out = false;
+            }
+            UiAction::ConfirmSignOut => {
+                self.sound.play(UiSound::Confirm);
+                self.confirm_sign_out = false;
+                let account = self
+                    .active_session
+                    .as_ref()
+                    .map(|s| s.account_name.clone())
+                    .or_else(|| load_session_marker(&self.paths.config_dir));
+                if let Some(acc) = account {
+                    if let Ok(store) = steam_net::session::default_session_store() {
+                        let _ = store.revoke(&acc);
+                    }
+                }
+                let _ = std::fs::remove_file(self.paths.config_dir.join("session.toml"));
+                if let Some(home) = std::env::var_os("HOME") {
+                    let _ = std::fs::remove_file(
+                        std::path::PathBuf::from(home)
+                            .join(".local/share/vapourust/web_profile/cookies.sqlite"),
+                    );
+                }
+                let init_paths = self.paths.clone();
+                let init_cfg = self.config.clone();
+                let win_handle = window.window_handle();
+                let bounds = Bounds::centered(None, size(px(680.0), px(375.0)), cx);
+                cx.spawn(async move |_, cx| {
+                    if cx
+                        .open_window(
+                            WindowOptions {
+                                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                                window_decorations: Some(gpui::WindowDecorations::Client),
+                                titlebar: Some(gpui::TitlebarOptions {
+                                    title: Some("Sign in to Steam".into()),
+                                    appears_transparent: true,
+                                    ..Default::default()
+                                }),
+                                app_id: Some("vapourust".to_string()),
+                                ..Default::default()
+                            },
+                            move |_, cx| {
+                                cx.new(|cx| {
+                                    let mut w =
+                                        LoginWindow::new(init_paths, init_cfg, cx.focus_handle());
+                                    w.start_live_qr(cx);
+                                    w
+                                })
+                            },
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        let _ = win_handle.update(cx, |_, window, _| {
+                            window.remove_window();
+                        });
+                    }
+                })
+                .detach();
             }
             UiAction::OpenMenu(menu_id, app_id) => {
                 self.sound.play(UiSound::Nav);
@@ -745,6 +921,14 @@ impl VapourustShell {
                     MenuAction::OpenSettings => {
                         self.sound.play(UiSound::DrawerOpen);
                         self.show_settings = true;
+                        self.deck_mode.quick_access_open = false;
+                        self.deck_mode.steam_menu_open = false;
+                        if self.deck_mode.page != DeckPage::Settings {
+                            let prev = self.deck_mode.page;
+                            self.deck_history.push(prev);
+                            self.deck_mode.page = DeckPage::Settings;
+                        }
+                        self.deck_mode.can_go_back = !self.deck_history.is_empty();
                     }
                     MenuAction::SwitchToDeckMode => {
                         self.sound.play(UiSound::Confirm);
@@ -1479,6 +1663,17 @@ impl Render for VapourustShell {
                     conflict, *c, &on_action,
                 ),
             );
+        }
+        if self.confirm_sign_out {
+            deck_root = deck_root.child(render_confirm_modal(
+                "Sign Out",
+                "Are you sure you want to sign out and return to the login screen?",
+                "Sign Out",
+                UiAction::ConfirmSignOut,
+                UiAction::CancelSignOut,
+                c,
+                &on_action,
+            ));
         }
 
         deck_root
@@ -2529,6 +2724,7 @@ impl LoginWindow {
                                 cx.new(|cx| {
                                     let mut shell = VapourustShell::new(init_paths, init_cfg);
                                     shell.sync_steam_account(cx);
+                                    shell.start_uri_queue_poller(cx);
                                     shell
                                 })
                             },
@@ -2778,6 +2974,23 @@ fn main() {
     let paths = AppPaths::resolve();
     let cfg = AppConfig::load_or_default(&paths);
 
+    for arg in std::env::args().skip(1) {
+        if arg.starts_with("steam://") {
+            let queue = paths.cache_dir.join("uri_queue.txt");
+            if let Some(parent) = queue.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&queue)
+            {
+                use std::io::Write as _;
+                let _ = writeln!(f, "{arg}");
+            }
+        }
+    }
+
     if std::env::var("VAPOURUST_TEST_MODE").as_deref() == Ok("1") {
         let mut shell = VapourustShell::new(paths, cfg);
         let _svg = IconId::SteamAvatarDefault.svg();
@@ -2819,6 +3032,7 @@ fn main() {
                         cx.new(|cx| {
                             let mut shell = VapourustShell::new(init_paths, init_cfg);
                             shell.sync_steam_account(cx);
+                            shell.start_uri_queue_poller(cx);
                             shell
                         })
                     },

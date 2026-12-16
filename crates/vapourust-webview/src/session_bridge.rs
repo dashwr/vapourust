@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+/// User-Agent string identifying the embedded WebView as the Linux Steam Client.
+pub const STEAM_CLIENT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.183 Safari/537.36 Valve Steam Client/1726604483";
+
 const STEAM_COOKIE_DOMAINS: [&str; 2] = [".steampowered.com", ".steamcommunity.com"];
 
 /// HTTP cookie injected into the embedded webview for Steam web authentication.
@@ -85,6 +88,10 @@ pub enum SteamUri {
     OpenDownloads,
     /// Open the active user's profile (`steam://open/profile`).
     OpenProfile,
+    /// Open the local games library (`steam://open/games` or `steam://open/main`).
+    OpenLibrary,
+    /// Open an arbitrary URL (`steam://openurl/<url>` or `steam://openurl_external/<url>`).
+    OpenUrl(String),
     /// Any other `steam://` URI not mapped to a typed action.
     Unknown(String),
 }
@@ -98,13 +105,24 @@ fn parse_prefixed_app_id(path: &str, prefix: &str) -> Option<u32> {
 /// use the `steam://` scheme.
 pub fn parse_steam_uri(raw: &str) -> Option<SteamUri> {
     let rest = raw.strip_prefix("steam://")?;
+
+    for prefix in ["openurl/", "openurl_external/"] {
+        if let Some(target) = rest.strip_prefix(prefix) {
+            if !target.is_empty() {
+                return Some(SteamUri::OpenUrl(target.to_string()));
+            }
+        }
+    }
+
     let normalized = rest.trim_end_matches('/');
 
     type AppRoute = (&'static str, fn(u32) -> SteamUri);
-    let app_routes: [AppRoute; 4] = [
+    let app_routes: [AppRoute; 6] = [
         ("run/", SteamUri::Run),
+        ("rungameid/", SteamUri::Run),
         ("install/", SteamUri::Install),
         ("store/", SteamUri::Store),
+        ("url/StoreAppPage/", SteamUri::Store),
         ("nav/games/details/", SteamUri::GameDetails),
     ];
 
@@ -114,11 +132,21 @@ pub fn parse_steam_uri(raw: &str) -> Option<SteamUri> {
         }
     }
 
+    if let Some(steam_id) = normalized
+        .strip_prefix("url/SteamIDPage/")
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+    {
+        return Some(SteamUri::OpenUrl(format!(
+            "https://steamcommunity.com/profiles/{steam_id}"
+        )));
+    }
+
     let uri = match normalized {
         "open/friends" => SteamUri::OpenFriends,
         "open/settings" => SteamUri::OpenSettings,
         "open/downloads" => SteamUri::OpenDownloads,
         "open/profile" => SteamUri::OpenProfile,
+        "open/games" | "open/main" => SteamUri::OpenLibrary,
         _ => SteamUri::Unknown(raw.to_string()),
     };
 
@@ -211,8 +239,23 @@ mod tests {
         );
         assert_eq!(
             parse_steam_uri("steam://rungameid/730"),
-            Some(SteamUri::Unknown("steam://rungameid/730".to_string()))
+            Some(SteamUri::Run(730))
         );
+        assert_eq!(
+            parse_steam_uri("steam://open/games"),
+            Some(SteamUri::OpenLibrary)
+        );
+        assert_eq!(
+            parse_steam_uri("steam://openurl/https://store.steampowered.com/cart"),
+            Some(SteamUri::OpenUrl(
+                "https://store.steampowered.com/cart".to_string()
+            ))
+        );
+        assert_eq!(
+            parse_steam_uri("steam://foobar/123"),
+            Some(SteamUri::Unknown("steam://foobar/123".to_string()))
+        );
+        assert!(STEAM_CLIENT_USER_AGENT.contains("Valve Steam Client"));
         assert_eq!(
             parse_steam_uri("steam://run/invalid"),
             Some(SteamUri::Unknown("steam://run/invalid".to_string()))

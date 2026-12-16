@@ -458,6 +458,117 @@ pub fn render_notice_modal(
         )
 }
 
+/// Centered confirmation modal with Cancel and Confirm buttons.
+pub fn render_confirm_modal(
+    title: &str,
+    message: &str,
+    confirm_label: &str,
+    confirm_action: UiAction,
+    cancel_action: UiAction,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> impl IntoElement {
+    use std::hash::{Hash, Hasher};
+
+    let on_backdrop = on_action.clone();
+    let on_cancel = on_action.clone();
+    let on_confirm = on_action.clone();
+    let cancel_bg = cancel_action.clone();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    title.hash(&mut hasher);
+    message.hash(&mut hasher);
+    let modal_hash = hasher.finish();
+
+    let body = div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(12.0))
+                .p(px(12.0))
+                .rounded(px(10.0))
+                .bg(rgb(colors.bg_surface))
+                .border_1()
+                .border_color(rgb(colors.bg_surface_alt))
+                .child(div().flex_shrink_0().pt(px(1.0)).child(icon_svg(
+                    IconId::Info,
+                    18.0,
+                    colors.accent,
+                )))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(rgb(colors.text_secondary))
+                        .child(SharedString::from(message.to_string())),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    btn_secondary("confirm-modal-cancel", "Cancel", colors).on_click(
+                        move |_ev, win, cx| {
+                            on_cancel(cancel_action.clone(), win, cx);
+                        },
+                    ),
+                )
+                .child(
+                    btn_primary("confirm-modal-ok", confirm_label.to_string(), colors).on_click(
+                        move |_ev, win, cx| {
+                            on_confirm(confirm_action.clone(), win, cx);
+                        },
+                    ),
+                ),
+        );
+
+    div()
+        .id(("confirm-modal-backdrop", modal_hash))
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(rgba(0x00000099))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .on_click(move |_ev, win, cx| {
+            on_backdrop(cancel_bg.clone(), win, cx);
+        })
+        .with_animation(
+            ("confirm-backdrop-fade", modal_hash),
+            Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta),
+        )
+        .child(
+            div()
+                .id(("confirm-modal-card", modal_hash))
+                .occlude()
+                .on_click(|_ev, _win, cx| {
+                    cx.stop_propagation();
+                })
+                .child(modal_shell(title.to_string(), body, colors))
+                .with_animation(
+                    ("confirm-modal-slide", modal_hash),
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 14.0)),
+                ),
+        )
+}
+
 /// Non-native client-side title bar shared across all vapourust windows.
 pub fn render_window_titlebar(
     title: impl Into<SharedString>,
