@@ -139,6 +139,7 @@ pub struct DeckModeState {
     pub quick_access_open: bool,
     pub quick_access_tab: QuickAccessTab,
     pub can_go_back: bool,
+    pub nav_generation: u64,
     pub vertical_library: bool,
     pub selected_app_id: Option<u32>,
     pub focus: FocusGrid,
@@ -169,37 +170,53 @@ pub fn render_deck_mode(
     let page_content = match state.page {
         DeckPage::Home => div()
             .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .overflow_hidden()
             .child(render_home_page(state, games, colors, on_action)),
-        DeckPage::Library => div().flex_1().overflow_hidden().child(render_library_page(
-            state,
-            games,
-            game_detail,
-            show_controller_glyphs,
-            colors,
-            on_action,
-        )),
+        DeckPage::Library => div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(render_library_page(
+                state,
+                games,
+                game_detail,
+                show_controller_glyphs,
+                colors,
+                on_action,
+            )),
         DeckPage::GameDetail(app_id) => {
             if let Some(game) = games.iter().find(|g| g.app_id == app_id) {
-                div().flex_1().overflow_hidden().child(render_game_detail(
-                    game,
-                    game_detail,
-                    colors,
-                    on_action,
-                ))
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(render_game_detail(game, game_detail, colors, on_action))
             } else {
-                div().flex_1().overflow_hidden().child(render_library_page(
-                    state,
-                    games,
-                    game_detail,
-                    show_controller_glyphs,
-                    colors,
-                    on_action,
-                ))
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(render_library_page(
+                        state,
+                        games,
+                        game_detail,
+                        show_controller_glyphs,
+                        colors,
+                        on_action,
+                    ))
             }
         }
         DeckPage::WebView => {
-            let mut slot = div().flex_1().overflow_hidden().flex().flex_col();
+            let mut slot = div().flex_1().min_h_0().overflow_hidden().flex().flex_col();
             if let Some(wv) = web_view {
                 slot = slot.child(wv);
             }
@@ -207,27 +224,37 @@ pub fn render_deck_mode(
         }
         DeckPage::Settings => div()
             .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .overflow_hidden()
             .child(render_settings(settings, colors, on_action)),
         DeckPage::Friends => div()
             .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .overflow_hidden()
             .child(render_friends_view(friends, colors, on_action)),
         DeckPage::Downloads => div()
             .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .overflow_hidden()
             .child(render_downloads_page(colors)),
     };
 
-    let page_key: u64 = match state.page {
-        DeckPage::Home => 0,
-        DeckPage::Library => 1,
-        DeckPage::GameDetail(app_id) => 10_000 + u64::from(app_id),
-        DeckPage::WebView => 2,
-        DeckPage::Settings => 3,
-        DeckPage::Friends => 4,
-        DeckPage::Downloads => 5,
-    };
+    let page_key: u64 = state.nav_generation.wrapping_mul(1_000_000)
+        + match state.page {
+            DeckPage::Home => 0,
+            DeckPage::Library => 1,
+            DeckPage::GameDetail(app_id) => 10_000 + u64::from(app_id),
+            DeckPage::WebView => 2,
+            DeckPage::Settings => 3,
+            DeckPage::Friends => 4,
+            DeckPage::Downloads => 5,
+        };
 
     let can_show_back =
         state.can_go_back && !matches!(state.page, DeckPage::Home | DeckPage::Library);
@@ -238,6 +265,7 @@ pub fn render_deck_mode(
     let content_area = div()
         .relative()
         .flex_1()
+        .min_h_0()
         .w_full()
         .overflow_hidden()
         .flex()
@@ -245,6 +273,7 @@ pub fn render_deck_mode(
         .child(
             div()
                 .flex_1()
+                .min_h_0()
                 .w_full()
                 .overflow_hidden()
                 .when(needs_back_clearance, |el| el.pt(px(44.0)))
@@ -681,6 +710,7 @@ fn render_home_page(
     div()
         .id("deck-home-scroll")
         .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .p(px(24.0))
         .flex()
@@ -960,6 +990,7 @@ fn render_library_page(
 
         return div()
             .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -967,6 +998,7 @@ fn render_library_page(
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
                     .w_full()
                     .overflow_hidden()
                     .flex()
@@ -975,6 +1007,7 @@ fn render_library_page(
                     .child(
                         div()
                             .flex_1()
+                            .min_h_0()
                             .h_full()
                             .overflow_hidden()
                             .flex()
@@ -986,6 +1019,7 @@ fn render_library_page(
     let mut grid = div()
         .id("deck-library-grid")
         .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .flex()
         .flex_row()
@@ -1091,6 +1125,7 @@ fn render_library_page(
 
     div()
         .flex_1()
+        .min_h_0()
         .w_full()
         .overflow_hidden()
         .flex()
@@ -1317,6 +1352,7 @@ fn render_quick_access_overlay(
     let mut body = div()
         .id("qam-body-scroll")
         .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .flex()
         .flex_col()

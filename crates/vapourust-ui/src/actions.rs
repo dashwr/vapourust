@@ -104,6 +104,7 @@ pub enum UiAction {
     LaunchGame(u32),
     StopGame(u32),
     VerifyGameFiles(u32),
+    DismissVerifyModal,
     ResolveCloudConflict {
         app_id: u32,
         use_cloud: bool,
