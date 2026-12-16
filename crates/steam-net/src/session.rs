@@ -22,6 +22,9 @@ pub struct StoredSession {
     pub steam_id: u64,
     /// Refresh token used to renew access tokens without re-entering credentials.
     pub refresh_token: String,
+    /// Short-lived access token for Steam Web API calls.
+    #[serde(default)]
+    pub access_token: Option<String>,
     /// Whether the session should persist across application restarts.
     pub remember_me: bool,
 }
@@ -41,6 +44,9 @@ pub enum SessionError {
     /// Could not resolve the user's configuration directory (`XDG_CONFIG_HOME` or `HOME`).
     #[error("could not determine user config directory for session storage")]
     ConfigDirUnavailable,
+    /// OS keyring operation failed.
+    #[error("keyring error: {0}")]
+    Keyring(String),
 }
 
 /// Abstraction for saving, loading, and revoking persisted Steam sessions.
@@ -200,6 +206,172 @@ fn default_sessions_dir() -> Result<PathBuf, SessionError> {
     Err(SessionError::ConfigDirUnavailable)
 }
 
+fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b == b'=' || b.is_ascii_whitespace() {
+            continue;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Extracts `(steam_id, exp_unix)` from a Steam JWT (`header.payload.sig`).
+#[must_use]
+pub fn decode_jwt_claims(token: &str) -> Option<(u64, u64)> {
+    let mut parts = token.split('.');
+    let _header = parts.next()?;
+    let payload_b64 = parts.next()?;
+    let _sig = parts.next()?;
+    let bytes = b64url_decode(payload_b64)?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let sub = v
+        .get("sub")
+        .and_then(|s| s.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| v.get("sub").and_then(|s| s.as_u64()))?;
+    let exp = v
+        .get("exp")
+        .and_then(|e| e.as_u64())
+        .or_else(|| {
+            v.get("exp")
+                .and_then(|e| e.as_str())
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    Some((sub, exp))
+}
+
+/// Returns `true` if `token` cannot be decoded or its `exp` claim is at or before `now_unix`.
+#[must_use]
+pub fn is_jwt_expired(token: &str, now_unix: u64) -> bool {
+    match decode_jwt_claims(token) {
+        Some((_, exp)) if exp > 0 => now_unix >= exp,
+        _ => true,
+    }
+}
+
+/// OS keyring-backed [`SessionStore`] using `keyring::Entry("vapourust", "session:<account>")`.
+#[derive(Debug, Clone, Default)]
+pub struct KeyringSessionStore;
+
+impl KeyringSessionStore {
+    fn entry_for(account_name: &str) -> Result<keyring::Entry, SessionError> {
+        if account_name.is_empty()
+            || account_name == "."
+            || account_name == ".."
+            || account_name.contains(['/', '\\', '\0'])
+        {
+            return Err(SessionError::InvalidAccountName(account_name.to_string()));
+        }
+        keyring::Entry::new("vapourust", &format!("session:{account_name}"))
+            .map_err(|e| SessionError::Keyring(e.to_string()))
+    }
+}
+
+impl SessionStore for KeyringSessionStore {
+    fn save(&self, session: &StoredSession) -> Result<(), SessionError> {
+        let entry = Self::entry_for(&session.account_name)?;
+        let payload = serde_json::to_string(session)?;
+        entry
+            .set_password(&payload)
+            .map_err(|e| SessionError::Keyring(e.to_string()))
+    }
+
+    fn load(&self, account_name: &str) -> Result<Option<StoredSession>, SessionError> {
+        let entry = Self::entry_for(account_name)?;
+        match entry.get_password() {
+            Ok(json) => {
+                let session = serde_json::from_str(&json)?;
+                Ok(Some(session))
+            }
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(SessionError::Keyring(e.to_string())),
+        }
+    }
+
+    fn revoke(&self, account_name: &str) -> Result<(), SessionError> {
+        let entry = Self::entry_for(account_name)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(SessionError::Keyring(e.to_string())),
+        }
+    }
+}
+
+/// [`SessionStore`] that tries [`KeyringSessionStore`] first and falls back to [`FileSessionStore`]
+/// if the OS keyring / D-Bus Secret Service is unavailable.
+#[derive(Debug, Clone)]
+pub struct HybridSessionStore {
+    keyring: KeyringSessionStore,
+    file: FileSessionStore,
+}
+
+impl HybridSessionStore {
+    /// Creates a [`HybridSessionStore`] with the default file fallback directory.
+    pub fn with_default_dir() -> Result<Self, SessionError> {
+        Ok(Self {
+            keyring: KeyringSessionStore,
+            file: FileSessionStore::with_default_dir()?,
+        })
+    }
+}
+
+impl SessionStore for HybridSessionStore {
+    fn save(&self, session: &StoredSession) -> Result<(), SessionError> {
+        match self.keyring.save(session) {
+            Ok(()) => Ok(()),
+            Err(SessionError::Keyring(err)) => {
+                tracing::warn!("keyring unavailable ({err}); falling back to file session store");
+                self.file.save(session)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn load(&self, account_name: &str) -> Result<Option<StoredSession>, SessionError> {
+        match self.keyring.load(account_name) {
+            Ok(Some(session)) => Ok(Some(session)),
+            Ok(None) => self.file.load(account_name),
+            Err(SessionError::Keyring(err)) => {
+                tracing::warn!("keyring unavailable ({err}); falling back to file session store");
+                self.file.load(account_name)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn revoke(&self, account_name: &str) -> Result<(), SessionError> {
+        let kr = self.keyring.revoke(account_name);
+        if let Err(SessionError::Keyring(ref err)) = kr {
+            tracing::warn!("keyring unavailable ({err}) during revoke");
+        }
+        self.file.revoke(account_name)
+    }
+}
+
+/// Returns the default [`SessionStore`] (OS keyring primary, restricted file store fallback).
+pub fn default_session_store() -> Result<Box<dyn SessionStore>, SessionError> {
+    Ok(Box::new(HybridSessionStore::with_default_dir()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +381,7 @@ mod tests {
             account_name: account_name.to_string(),
             steam_id,
             refresh_token: format!("refresh_token_for_{account_name}"),
+            access_token: Some(format!("access_token_for_{account_name}")),
             remember_me,
         }
     }
@@ -234,6 +407,7 @@ mod tests {
             account_name: "dasher".to_string(),
             steam_id: 76_561_198_000_000_001,
             refresh_token: "rotated_refresh_token_dasher".to_string(),
+            access_token: None,
             remember_me: false,
         };
         store.save(&updated).expect("overwrite session");
@@ -348,5 +522,27 @@ mod tests {
         let json = serde_json::to_string(&session).expect("serialize");
         let decoded: StoredSession = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(decoded, session);
+    }
+
+    #[test]
+    fn stored_session_backward_compat_without_access_token() {
+        let legacy = r#"{"account_name":"dasher","steam_id":76561198000000001,"refresh_token":"tok","remember_me":true}"#;
+        let decoded: StoredSession = serde_json::from_str(legacy).expect("deserialize legacy");
+        assert_eq!(decoded.account_name, "dasher");
+        assert_eq!(decoded.access_token, None);
+    }
+
+    #[test]
+    fn jwt_claims_and_expiry_check() {
+        // {"sub":"76561198000000001","exp":2000000000}
+        let payload = "eyJzdWIiOiI3NjU2MTE5ODAwMDAwMDAwMSIsImV4cCI6MjAwMDAwMDAwMH0";
+        let jwt = format!("hdr.{payload}.sig");
+        assert_eq!(
+            decode_jwt_claims(&jwt),
+            Some((76_561_198_000_000_001, 2_000_000_000))
+        );
+        assert!(!is_jwt_expired(&jwt, 1_999_999_999));
+        assert!(is_jwt_expired(&jwt, 2_000_000_000));
+        assert!(is_jwt_expired("not-a-jwt", 100));
     }
 }

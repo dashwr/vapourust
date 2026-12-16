@@ -151,6 +151,7 @@ pub struct LiveQrPoll {
     pub new_client_id: Option<u64>,
     pub new_challenge_url: Option<String>,
     pub refresh_token: Option<String>,
+    pub access_token: Option<String>,
     pub account_name: Option<String>,
     pub had_remote_interaction: bool,
 }
@@ -303,6 +304,11 @@ pub fn parse_poll_qr_response(json_str: &str) -> Result<LiveQrPoll, String> {
             .and_then(|s| s.as_str())
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned),
+        access_token: resp
+            .get("access_token")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
         account_name: resp
             .get("account_name")
             .and_then(|s| s.as_str())
@@ -370,6 +376,61 @@ pub fn poll_qr_auth_session_live(
     parse_poll_qr_response(&body)
 }
 
+fn push_fixed64_field(buf: &mut Vec<u8>, field_num: u32, val: u64) {
+    push_varint(buf, ((field_num as u64) << 3) | 1);
+    buf.extend_from_slice(&val.to_le_bytes());
+}
+
+/// Exchanges a `refresh_token` for a fresh `access_token` (and optional rotated `refresh_token`)
+/// via `IAuthenticationService/GenerateAccessTokenForApp/v1/`.
+pub fn generate_access_token_live(
+    refresh_token: &str,
+    steam_id: u64,
+) -> Result<(String, Option<String>), String> {
+    let mut msg = Vec::new();
+    push_bytes_field(&mut msg, 1, refresh_token.as_bytes());
+    push_fixed64_field(&mut msg, 2, steam_id);
+    push_varint_field(&mut msg, 3, 1); // k_ETokenRenewalType_None
+
+    let b64 = b64_encode(&msg);
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "10",
+            "-X",
+            "POST",
+            "https://api.steampowered.com/IAuthenticationService/GenerateAccessTokenForApp/v1/?format=json",
+            "--data-urlencode",
+            &format!("input_protobuf_encoded={b64}"),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run curl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "curl failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("invalid token refresh JSON: {e}"))?;
+    let resp = v
+        .get("response")
+        .ok_or_else(|| "missing response object".to_owned())?;
+    let access_token = resp
+        .get("access_token")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "missing access_token in refresh response".to_owned())?
+        .to_owned();
+    let new_refresh = resp
+        .get("refresh_token")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    Ok((access_token, new_refresh))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,6 +440,7 @@ mod tests {
             account_name: "dasher".to_owned(),
             steam_id: 76561198000000001,
             refresh_token: "refresh-token-fixture".to_owned(),
+            access_token: None,
             remember_me: true,
         }
     }
@@ -464,9 +526,10 @@ mod tests {
             .expect("poll request should encode");
         assert!(!poll_b64.is_empty());
 
-        let poll_json = r#"{"response":{"account_name":"dasher","refresh_token":"tok123"}}"#;
+        let poll_json = r#"{"response":{"account_name":"dasher","refresh_token":"tok123","access_token":"acc456"}}"#;
         let poll = parse_poll_qr_response(poll_json).expect("poll response should parse");
         assert_eq!(poll.account_name.as_deref(), Some("dasher"));
         assert_eq!(poll.refresh_token.as_deref(), Some("tok123"));
+        assert_eq!(poll.access_token.as_deref(), Some("acc456"));
     }
 }

@@ -158,6 +158,7 @@ mod tests {
             account_name: "dasher".to_string(),
             steam_id: 76_561_198_000_000_001,
             refresh_token: "refresh-token-fixture".to_string(),
+            access_token: None,
             remember_me: true,
         }
     }
