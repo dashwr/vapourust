@@ -47,6 +47,10 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" || true
 fi
+rm -f "$HOME/.cache/icon-cache.kcache"
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+fi
 
 echo "installed: $BIN_DIR/vapourust"
 echo "desktop:   $APP_DIR/vapourust.desktop"
