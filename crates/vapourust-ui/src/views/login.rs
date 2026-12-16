@@ -4,7 +4,7 @@ use crate::actions::{OnAction, UiAction};
 use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
 use gpui::{
-    div, ease_out_quint, prelude::*, px, rgb, Animation, AnimationExt as _, Div, SharedString,
+    div, ease_out_quint, prelude::*, px, rgb, rgba, Animation, AnimationExt as _, Div, SharedString,
 };
 use std::time::Duration;
 
@@ -34,6 +34,182 @@ pub enum LoginField {
     GuardCode,
 }
 
+/// Editable single-line text field state with cursor and selection (in char indices).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextFieldState {
+    pub text: String,
+    pub cursor: usize,
+    pub selection_anchor: Option<usize>,
+}
+
+impl TextFieldState {
+    pub fn from_text(text: String) -> Self {
+        let cursor = text.chars().count();
+        Self {
+            text,
+            cursor,
+            selection_anchor: None,
+        }
+    }
+
+    pub fn char_len(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    pub fn selection_range(&self) -> Option<(usize, usize)> {
+        let anchor = self.selection_anchor?;
+        if anchor == self.cursor {
+            None
+        } else if anchor < self.cursor {
+            Some((anchor, self.cursor))
+        } else {
+            Some((self.cursor, anchor))
+        }
+    }
+
+    fn byte_idx(&self, char_idx: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(char_idx)
+            .map(|(i, _)| i)
+            .unwrap_or(self.text.len())
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let (start, end) = self.selection_range()?;
+        let b0 = self.byte_idx(start);
+        let b1 = self.byte_idx(end);
+        Some(self.text[b0..b1].to_string())
+    }
+
+    fn delete_selection(&mut self) -> bool {
+        if let Some((start, end)) = self.selection_range() {
+            let b0 = self.byte_idx(start);
+            let b1 = self.byte_idx(end);
+            self.text.replace_range(b0..b1, "");
+            self.cursor = start;
+            self.selection_anchor = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn insert_str(&mut self, s: &str, max_chars: Option<usize>, uppercase: bool) {
+        self.delete_selection();
+        let current_len = self.char_len();
+        let mut to_insert = String::new();
+        for ch in s.chars() {
+            if let Some(max) = max_chars {
+                if current_len + to_insert.chars().count() >= max {
+                    break;
+                }
+            }
+            if uppercase {
+                to_insert.push(ch.to_ascii_uppercase());
+            } else {
+                to_insert.push(ch);
+            }
+        }
+        if to_insert.is_empty() {
+            return;
+        }
+        let b = self.byte_idx(self.cursor);
+        self.text.insert_str(b, &to_insert);
+        self.cursor += to_insert.chars().count();
+        self.selection_anchor = None;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+        if self.cursor > 0 {
+            let b0 = self.byte_idx(self.cursor - 1);
+            let b1 = self.byte_idx(self.cursor);
+            self.text.replace_range(b0..b1, "");
+            self.cursor -= 1;
+        }
+    }
+
+    pub fn delete_forward(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+        if self.cursor < self.char_len() {
+            let b0 = self.byte_idx(self.cursor);
+            let b1 = self.byte_idx(self.cursor + 1);
+            self.text.replace_range(b0..b1, "");
+        }
+    }
+
+    pub fn move_left(&mut self, extend: bool) {
+        if extend {
+            if self.selection_anchor.is_none() {
+                self.selection_anchor = Some(self.cursor);
+            }
+            if self.cursor > 0 {
+                self.cursor -= 1;
+            }
+        } else if let Some((start, _)) = self.selection_range() {
+            self.cursor = start;
+            self.selection_anchor = None;
+        } else {
+            if self.cursor > 0 {
+                self.cursor -= 1;
+            }
+            self.selection_anchor = None;
+        }
+    }
+
+    pub fn move_right(&mut self, extend: bool) {
+        let len = self.char_len();
+        if extend {
+            if self.selection_anchor.is_none() {
+                self.selection_anchor = Some(self.cursor);
+            }
+            if self.cursor < len {
+                self.cursor += 1;
+            }
+        } else if let Some((_, end)) = self.selection_range() {
+            self.cursor = end;
+            self.selection_anchor = None;
+        } else {
+            if self.cursor < len {
+                self.cursor += 1;
+            }
+            self.selection_anchor = None;
+        }
+    }
+
+    pub fn move_home(&mut self, extend: bool) {
+        if extend {
+            if self.selection_anchor.is_none() {
+                self.selection_anchor = Some(self.cursor);
+            }
+        } else {
+            self.selection_anchor = None;
+        }
+        self.cursor = 0;
+    }
+
+    pub fn move_end(&mut self, extend: bool) {
+        if extend {
+            if self.selection_anchor.is_none() {
+                self.selection_anchor = Some(self.cursor);
+            }
+        } else {
+            self.selection_anchor = None;
+        }
+        self.cursor = self.char_len();
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection_anchor = Some(0);
+        self.cursor = self.char_len();
+    }
+}
+
 /// UI state for the Steam login window.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LoginViewState {
@@ -42,6 +218,9 @@ pub struct LoginViewState {
     pub username: String,
     pub password: String,
     pub guard_code: String,
+    pub username_state: TextFieldState,
+    pub password_state: TextFieldState,
+    pub guard_state: TextFieldState,
     pub active_field: LoginField,
     pub guard_prompt: Option<String>,
     pub qr_modules: Option<(usize, Vec<bool>)>,
@@ -135,15 +314,13 @@ pub fn render_login_view(
 }
 
 fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: &OnAction) -> Div {
-    let username_empty = state.username.is_empty();
-    let username_display = if username_empty {
-        "Enter Steam account name".to_string()
+    let username_text = if !state.username_state.text.is_empty() {
+        state.username_state.text.clone()
     } else {
         state.username.clone()
     };
-    let password_empty = state.password.is_empty();
-    let password_display = if password_empty {
-        "Enter password".to_string()
+    let password_text = if !state.password_state.text.is_empty() {
+        "•".repeat(state.password_state.char_len())
     } else {
         "•".repeat(state.password.chars().count())
     };
@@ -229,8 +406,10 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
         .child(input_box(
             "login-input-username",
             "SIGN IN WITH ACCOUNT NAME",
-            &username_display,
-            username_empty,
+            &username_text,
+            "Enter Steam account name",
+            state.username_state.cursor,
+            state.username_state.selection_range(),
             true,
             state.active_field == LoginField::Username,
             LoginField::Username,
@@ -240,8 +419,10 @@ fn render_sign_in_step(state: &LoginViewState, colors: &ThemeColors, on_action: 
         .child(input_box(
             "login-input-password",
             "PASSWORD",
-            &password_display,
-            password_empty,
+            &password_text,
+            "Enter password",
+            state.password_state.cursor,
+            state.password_state.selection_range(),
             false,
             state.active_field == LoginField::Password,
             LoginField::Password,
@@ -476,17 +657,18 @@ fn render_steam_guard_step(
                 ),
         )
         .child({
-            let guard_empty = state.guard_code.is_empty();
-            let guard_display = if guard_empty {
-                "Enter 5-character code".to_string()
+            let guard_text = if !state.guard_state.text.is_empty() {
+                state.guard_state.text.clone()
             } else {
                 state.guard_code.clone()
             };
             input_box(
                 "login-input-guard",
                 "STEAM GUARD CODE",
-                &guard_display,
-                guard_empty,
+                &guard_text,
+                "Enter 5-character code",
+                state.guard_state.cursor,
+                state.guard_state.selection_range(),
                 false,
                 state.active_field == LoginField::GuardCode,
                 LoginField::GuardCode,
@@ -618,7 +800,9 @@ fn input_box(
     id: &'static str,
     label: &str,
     value: &str,
-    is_placeholder: bool,
+    placeholder: &str,
+    cursor: usize,
+    selection: Option<(usize, usize)>,
     accent_label: bool,
     is_active: bool,
     field: LoginField,
@@ -626,6 +810,60 @@ fn input_box(
     on_action: &OnAction,
 ) -> Div {
     let on_focus = on_action.clone();
+    let chars: Vec<char> = value.chars().collect();
+    let len = chars.len();
+    let cur = cursor.min(len);
+
+    let mut content = div().flex().flex_row().items_center().text_sm();
+    if len == 0 && !is_active {
+        content = content
+            .text_color(rgb(colors.text_muted))
+            .child(placeholder.to_string());
+    } else if len == 0 && is_active {
+        content = content
+            .child(div().w(px(1.5)).h(px(16.0)).bg(rgb(colors.accent)))
+            .child(
+                div()
+                    .text_color(rgb(colors.text_muted))
+                    .child(placeholder.to_string()),
+            );
+    } else if let Some((s0, s1)) = selection {
+        let s0 = s0.min(len);
+        let s1 = s1.min(len);
+        let before: String = chars[..s0].iter().collect();
+        let selected: String = chars[s0..s1].iter().collect();
+        let after: String = chars[s1..].iter().collect();
+        if !before.is_empty() {
+            content = content.child(div().text_color(rgb(colors.text_primary)).child(before));
+        }
+        if !selected.is_empty() {
+            content = content.child(
+                div()
+                    .bg(rgba(0x4aa8ff55))
+                    .text_color(rgb(colors.text_primary))
+                    .child(selected),
+            );
+        }
+        if is_active && cur == s1 {
+            content = content.child(div().w(px(1.5)).h(px(16.0)).bg(rgb(colors.accent)));
+        }
+        if !after.is_empty() {
+            content = content.child(div().text_color(rgb(colors.text_primary)).child(after));
+        }
+    } else {
+        let before: String = chars[..cur].iter().collect();
+        let after: String = chars[cur..].iter().collect();
+        if !before.is_empty() {
+            content = content.child(div().text_color(rgb(colors.text_primary)).child(before));
+        }
+        if is_active {
+            content = content.child(div().w(px(1.5)).h(px(16.0)).bg(rgb(colors.accent)));
+        }
+        if !after.is_empty() {
+            content = content.child(div().text_color(rgb(colors.text_primary)).child(after));
+        }
+    }
+
     div()
         .flex()
         .flex_col()
@@ -657,17 +895,11 @@ fn input_box(
                 })
                 .flex()
                 .items_center()
-                .text_sm()
-                .text_color(rgb(if is_placeholder {
-                    colors.text_muted
-                } else {
-                    colors.text_primary
-                }))
                 .cursor_pointer()
                 .on_click(move |_ev, win, cx| {
                     on_focus(UiAction::LoginFocusField(field), win, cx);
                 })
-                .child(value.to_string()),
+                .child(content),
         )
 }
 
@@ -722,5 +954,27 @@ mod tests {
             };
             let _ = render_login_view(&state, &colors, &on_action);
         }
+    }
+
+    #[test]
+    fn text_field_state_supports_cursor_selection_and_editing() {
+        let mut f = TextFieldState::from_text("hello".to_string());
+        assert_eq!(f.cursor, 5);
+        f.move_left(false);
+        f.move_left(false);
+        f.insert_str("XY", None, false);
+        assert_eq!(f.text, "helXYlo");
+        assert_eq!(f.cursor, 5);
+
+        f.move_home(true);
+        assert_eq!(f.selected_text().as_deref(), Some("helXY"));
+        f.backspace();
+        assert_eq!(f.text, "lo");
+        assert_eq!(f.cursor, 0);
+
+        f.delete_forward();
+        assert_eq!(f.text, "o");
+        f.select_all();
+        assert_eq!(f.selected_text().as_deref(), Some("o"));
     }
 }

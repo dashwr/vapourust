@@ -30,7 +30,7 @@ use vapourust_ui::views::library::{
     render_library_home, render_library_sidebar, GameItem, LibraryState,
 };
 use vapourust_ui::views::login::{
-    render_login_view, LoginField, LoginMode, LoginStep, LoginViewState,
+    render_login_view, LoginField, LoginMode, LoginStep, LoginViewState, TextFieldState,
 };
 use vapourust_ui::views::settings::{render_settings, SettingsSection, SettingsState};
 
@@ -1556,6 +1556,9 @@ impl LoginWindow {
             login: LoginViewState {
                 step: LoginStep::SignIn,
                 username: detected_account.clone().unwrap_or_default(),
+                username_state: TextFieldState::from_text(
+                    detected_account.clone().unwrap_or_default(),
+                ),
                 qr_modules: None,
                 status_text: "Requesting QR from Steam...".to_string(),
                 detected_steam_account: detected_account,
@@ -1982,6 +1985,20 @@ impl LoginWindow {
             _ => {}
         }
     }
+    fn active_field_mut(&mut self) -> &mut TextFieldState {
+        match self.login.active_field {
+            LoginField::Username => &mut self.login.username_state,
+            LoginField::Password => &mut self.login.password_state,
+            LoginField::GuardCode => &mut self.login.guard_state,
+        }
+    }
+
+    fn sync_legacy_fields(&mut self) {
+        self.login.username = self.login.username_state.text.clone();
+        self.login.password = self.login.password_state.text.clone();
+        self.login.guard_code = self.login.guard_state.text.clone();
+    }
+
     fn handle_key_down(
         &mut self,
         ev: &gpui::KeyDownEvent,
@@ -1989,55 +2006,127 @@ impl LoginWindow {
         cx: &mut Context<Self>,
     ) {
         let key = ev.keystroke.key.as_str();
-        if key == "backspace" {
-            match self.login.active_field {
-                LoginField::Username => {
-                    self.login.username.pop();
+        let ctrl = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
+        let shift = ev.keystroke.modifiers.shift;
+
+        if ctrl {
+            match key {
+                "a" => {
+                    self.active_field_mut().select_all();
+                    cx.notify();
+                    return;
                 }
-                LoginField::Password => {
-                    self.login.password.pop();
+                "c" => {
+                    if self.login.active_field != LoginField::Password {
+                        if let Some(sel) = self.active_field_mut().selected_text() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(sel));
+                        }
+                    }
+                    return;
                 }
-                LoginField::GuardCode => {
-                    self.login.guard_code.pop();
+                "x" => {
+                    if self.login.active_field != LoginField::Password {
+                        if let Some(sel) = self.active_field_mut().selected_text() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(sel));
+                            self.active_field_mut().backspace();
+                            self.sync_legacy_fields();
+                            if self.login.error_text.take().is_some() {
+                                self.resize_for_state(window);
+                            }
+                            cx.notify();
+                        }
+                    }
+                    return;
                 }
+                "v" => {
+                    if let Some(clip) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                        let clean: String = clip.chars().filter(|c| !c.is_control()).collect();
+                        let (max, upper) = if self.login.active_field == LoginField::GuardCode {
+                            (Some(5), true)
+                        } else {
+                            (None, false)
+                        };
+                        self.active_field_mut().insert_str(&clean, max, upper);
+                        self.sync_legacy_fields();
+                        if self.login.error_text.take().is_some() {
+                            self.resize_for_state(window);
+                        }
+                        cx.notify();
+                    }
+                    return;
+                }
+                _ => {}
             }
-            if self.login.error_text.take().is_some() {
-                self.resize_for_state(window);
+        }
+
+        match key {
+            "left" => {
+                self.active_field_mut().move_left(shift);
+                cx.notify();
+                return;
             }
-            cx.notify();
-            return;
+            "right" => {
+                self.active_field_mut().move_right(shift);
+                cx.notify();
+                return;
+            }
+            "home" => {
+                self.active_field_mut().move_home(shift);
+                cx.notify();
+                return;
+            }
+            "end" => {
+                self.active_field_mut().move_end(shift);
+                cx.notify();
+                return;
+            }
+            "backspace" => {
+                self.active_field_mut().backspace();
+                self.sync_legacy_fields();
+                if self.login.error_text.take().is_some() {
+                    self.resize_for_state(window);
+                }
+                cx.notify();
+                return;
+            }
+            "delete" => {
+                self.active_field_mut().delete_forward();
+                self.sync_legacy_fields();
+                if self.login.error_text.take().is_some() {
+                    self.resize_for_state(window);
+                }
+                cx.notify();
+                return;
+            }
+            "tab" if self.login.step == LoginStep::SignIn => {
+                self.login.active_field = match self.login.active_field {
+                    LoginField::Username => LoginField::Password,
+                    _ => LoginField::Username,
+                };
+                cx.notify();
+                return;
+            }
+            "enter" => {
+                self.handle_action(UiAction::SubmitDemoLogin, window, cx);
+                return;
+            }
+            _ => {}
         }
-        if key == "tab" && self.login.step == LoginStep::SignIn {
-            self.login.active_field = match self.login.active_field {
-                LoginField::Username => LoginField::Password,
-                _ => LoginField::Username,
-            };
-            cx.notify();
-            return;
-        }
-        if key == "enter" {
-            self.handle_action(UiAction::SubmitDemoLogin, window, cx);
-            return;
-        }
-        if !ev.keystroke.modifiers.control
-            && !ev.keystroke.modifiers.alt
-            && !ev.keystroke.modifiers.platform
-        {
+
+        if !ctrl && !ev.keystroke.modifiers.alt {
             if let Some(ch) = &ev.keystroke.key_char {
                 let clean: String = ch.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
-                    match self.login.active_field {
-                        LoginField::Username => self.login.username.push_str(&clean),
-                        LoginField::Password => self.login.password.push_str(&clean),
-                        LoginField::GuardCode => {
-                            for c in clean.chars() {
-                                if self.login.guard_code.chars().count() < 5 {
-                                    self.login.guard_code.push(c.to_ascii_uppercase());
-                                }
-                            }
-                        }
+                    let (max, upper) = if self.login.active_field == LoginField::GuardCode {
+                        (Some(5), true)
+                    } else {
+                        (None, false)
+                    };
+                    self.active_field_mut().insert_str(&clean, max, upper);
+                    self.sync_legacy_fields();
+                    if self.login.error_text.take().is_some() {
+                        self.resize_for_state(window);
                     }
-                    self.login.error_text = None;
                     cx.notify();
                 }
             }
