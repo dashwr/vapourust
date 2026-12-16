@@ -153,5 +153,6 @@ pub enum UiAction {
         extend: bool,
     },
     LoginSelectAll(LoginField),
+    LoginAddLibraryFolder,
     LoginSignOut,
 }

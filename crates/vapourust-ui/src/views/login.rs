@@ -239,6 +239,7 @@ pub struct LoginViewState {
     pub error_text: Option<String>,
     pub detected_steam_account: Option<String>,
     pub detected_steam_library: Option<String>,
+    pub detected_libraries: Vec<(String, usize)>,
     pub show_help: bool,
     pub remember_me: bool,
     pub anim_seq: u64,
@@ -753,57 +754,107 @@ fn render_library_setup_step(
     colors: &ThemeColors,
     on_action: &OnAction,
 ) -> Div {
-    let lib_text = state.detected_steam_library.as_deref().unwrap_or(
-        "No local Steam library found — you can configure drives in Settings -> Storage.",
-    );
+    let lib_text = state
+        .detected_steam_library
+        .as_deref()
+        .unwrap_or("No local Steam library found — click + to add a Steam library folder.");
+    let on_add = on_action.clone();
     let on_launch = on_action.clone();
 
-    div()
+    let add_btn = div()
+        .id("login-add-library-btn")
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded(px(4.0))
+        .bg(rgb(colors.accent))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .on_click(move |_, win, cx| {
+            on_add(UiAction::LoginAddLibraryFolder, win, cx);
+        })
+        .child(icon_svg(IconId::Plus, 16.0, colors.bg_window));
+
+    let mut card = div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap(px(10.0))
+        .p(px(14.0))
+        .rounded(px(4.0))
+        .bg(rgb(colors.bg_surface))
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .p(px(14.0))
-                .rounded(px(4.0))
-                .bg(rgb(colors.bg_surface))
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .child(
                     div()
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(colors.text_primary))
-                        .child("Steam Library"),
+                        .child("Steam Libraries"),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(colors.text_secondary))
-                        .child(SharedString::from(lib_text.to_string())),
-                ),
-        )
-        .child(
+                .child(add_btn),
+        );
+
+    if state.detected_libraries.is_empty() {
+        card = card.child(
             div()
-                .id("login-confirm-library-btn")
-                .w_full()
-                .h(px(40.0))
-                .rounded(px(3.0))
-                .bg(rgb(colors.accent))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(colors.bg_window))
-                .cursor_pointer()
-                .hover(|s| s.opacity(0.9))
-                .on_click(move |_, win, cx| {
-                    on_launch(UiAction::LoginConfirmLibrary, win, cx);
-                })
-                .child("Launch vapourust"),
-        )
+                .text_xs()
+                .text_color(rgb(colors.text_secondary))
+                .child(SharedString::from(lib_text.to_string())),
+        );
+    } else {
+        for (path, count) in &state.detected_libraries {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(3.0))
+                    .bg(rgb(colors.bg_input))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(colors.text_primary))
+                            .child(SharedString::from(path.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(colors.text_muted))
+                            .child(SharedString::from(format!("{count} games"))),
+                    ),
+            );
+        }
+    }
+
+    div().flex().flex_col().gap(px(14.0)).child(card).child(
+        div()
+            .id("login-confirm-library-btn")
+            .w_full()
+            .h(px(40.0))
+            .rounded(px(3.0))
+            .bg(rgb(colors.accent))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(colors.bg_window))
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.9))
+            .on_click(move |_, win, cx| {
+                on_launch(UiAction::LoginConfirmLibrary, win, cx);
+            })
+            .child("Launch vapourust"),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
