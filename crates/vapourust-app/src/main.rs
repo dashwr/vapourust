@@ -1926,7 +1926,7 @@ impl LoginWindow {
                 self.start_live_qr(cx);
             }
             UiAction::LoginFocusField(field) => {
-                self.login.active_field = field;
+                self.login.active_field = Some(field);
                 self.focus_handle.focus(window, cx);
                 cx.notify();
             }
@@ -1935,15 +1935,19 @@ impl LoginWindow {
                 index,
                 extend,
             } => {
-                self.login.active_field = field;
+                self.login.active_field = Some(field);
                 self.focus_handle.focus(window, cx);
-                self.active_field_mut().set_cursor(index, extend);
+                if let Some(state) = self.active_field_mut() {
+                    state.set_cursor(index, extend);
+                }
                 cx.notify();
             }
             UiAction::LoginSelectAll(field) => {
-                self.login.active_field = field;
+                self.login.active_field = Some(field);
                 self.focus_handle.focus(window, cx);
-                self.active_field_mut().select_all();
+                if let Some(state) = self.active_field_mut() {
+                    state.select_all();
+                }
                 cx.notify();
             }
             UiAction::LoginAddLibraryFolder => {
@@ -2045,7 +2049,7 @@ impl LoginWindow {
                                             win.login.status_text.clear();
                                             win.login.error_text = None;
                                             win.login.guard_prompt = Some(prompt.to_string());
-                                            win.login.active_field = LoginField::GuardCode;
+                                            win.login.active_field = Some(LoginField::GuardCode);
                                             win.login.step = LoginStep::SteamGuard;
                                             let _ = win_handle.update(cx, |_, window, _| {
                                                 win.resize_for_state(window);
@@ -2312,11 +2316,11 @@ impl LoginWindow {
             _ => {}
         }
     }
-    fn active_field_mut(&mut self) -> &mut TextFieldState {
-        match self.login.active_field {
-            LoginField::Username => &mut self.login.username_state,
-            LoginField::Password => &mut self.login.password_state,
-            LoginField::GuardCode => &mut self.login.guard_state,
+    fn active_field_mut(&mut self) -> Option<&mut TextFieldState> {
+        match self.login.active_field? {
+            LoginField::Username => Some(&mut self.login.username_state),
+            LoginField::Password => Some(&mut self.login.password_state),
+            LoginField::GuardCode => Some(&mut self.login.guard_state),
         }
     }
 
@@ -2336,26 +2340,58 @@ impl LoginWindow {
         let ctrl = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
         let shift = ev.keystroke.modifiers.shift;
 
+        if key == "tab" {
+            match self.login.step {
+                LoginStep::SignIn => {
+                    self.login.active_field = Some(match self.login.active_field {
+                        Some(LoginField::Username) => LoginField::Password,
+                        _ => LoginField::Username,
+                    });
+                    cx.notify();
+                    return;
+                }
+                LoginStep::SteamGuard => {
+                    self.login.active_field = Some(LoginField::GuardCode);
+                    cx.notify();
+                    return;
+                }
+                LoginStep::LibrarySetup => {}
+            }
+        }
+
+        if key == "enter" {
+            self.handle_action(UiAction::SubmitDemoLogin, window, cx);
+            return;
+        }
+
+        if self.login.active_field.is_none() {
+            return;
+        }
+
         if ctrl {
             match key {
                 "a" => {
-                    self.active_field_mut().select_all();
+                    if let Some(field) = self.active_field_mut() {
+                        field.select_all();
+                    }
                     cx.notify();
                     return;
                 }
                 "c" => {
-                    if self.login.active_field != LoginField::Password {
-                        if let Some(sel) = self.active_field_mut().selected_text() {
+                    if self.login.active_field != Some(LoginField::Password) {
+                        if let Some(sel) = self.active_field_mut().and_then(|f| f.selected_text()) {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(sel));
                         }
                     }
                     return;
                 }
                 "x" => {
-                    if self.login.active_field != LoginField::Password {
-                        if let Some(sel) = self.active_field_mut().selected_text() {
+                    if self.login.active_field != Some(LoginField::Password) {
+                        if let Some(sel) = self.active_field_mut().and_then(|f| f.selected_text()) {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(sel));
-                            self.active_field_mut().backspace();
+                            if let Some(field) = self.active_field_mut() {
+                                field.backspace();
+                            }
                             self.sync_legacy_fields();
                             if self.login.error_text.take().is_some() {
                                 self.resize_for_state(window);
@@ -2368,12 +2404,15 @@ impl LoginWindow {
                 "v" => {
                     if let Some(clip) = cx.read_from_clipboard().and_then(|i| i.text()) {
                         let clean: String = clip.chars().filter(|c| !c.is_control()).collect();
-                        let (max, upper) = if self.login.active_field == LoginField::GuardCode {
+                        let (max, upper) = if self.login.active_field == Some(LoginField::GuardCode)
+                        {
                             (Some(5), true)
                         } else {
                             (None, false)
                         };
-                        self.active_field_mut().insert_str(&clean, max, upper);
+                        if let Some(field) = self.active_field_mut() {
+                            field.insert_str(&clean, max, upper);
+                        }
                         self.sync_legacy_fields();
                         if self.login.error_text.take().is_some() {
                             self.resize_for_state(window);
@@ -2388,27 +2427,37 @@ impl LoginWindow {
 
         match key {
             "left" => {
-                self.active_field_mut().move_left(shift);
+                if let Some(field) = self.active_field_mut() {
+                    field.move_left(shift);
+                }
                 cx.notify();
                 return;
             }
             "right" => {
-                self.active_field_mut().move_right(shift);
+                if let Some(field) = self.active_field_mut() {
+                    field.move_right(shift);
+                }
                 cx.notify();
                 return;
             }
             "home" => {
-                self.active_field_mut().move_home(shift);
+                if let Some(field) = self.active_field_mut() {
+                    field.move_home(shift);
+                }
                 cx.notify();
                 return;
             }
             "end" => {
-                self.active_field_mut().move_end(shift);
+                if let Some(field) = self.active_field_mut() {
+                    field.move_end(shift);
+                }
                 cx.notify();
                 return;
             }
             "backspace" => {
-                self.active_field_mut().backspace();
+                if let Some(field) = self.active_field_mut() {
+                    field.backspace();
+                }
                 self.sync_legacy_fields();
                 if self.login.error_text.take().is_some() {
                     self.resize_for_state(window);
@@ -2417,24 +2466,14 @@ impl LoginWindow {
                 return;
             }
             "delete" => {
-                self.active_field_mut().delete_forward();
+                if let Some(field) = self.active_field_mut() {
+                    field.delete_forward();
+                }
                 self.sync_legacy_fields();
                 if self.login.error_text.take().is_some() {
                     self.resize_for_state(window);
                 }
                 cx.notify();
-                return;
-            }
-            "tab" if self.login.step == LoginStep::SignIn => {
-                self.login.active_field = match self.login.active_field {
-                    LoginField::Username => LoginField::Password,
-                    _ => LoginField::Username,
-                };
-                cx.notify();
-                return;
-            }
-            "enter" => {
-                self.handle_action(UiAction::SubmitDemoLogin, window, cx);
                 return;
             }
             _ => {}
@@ -2444,12 +2483,14 @@ impl LoginWindow {
             if let Some(ch) = &ev.keystroke.key_char {
                 let clean: String = ch.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
-                    let (max, upper) = if self.login.active_field == LoginField::GuardCode {
+                    let (max, upper) = if self.login.active_field == Some(LoginField::GuardCode) {
                         (Some(5), true)
                     } else {
                         (None, false)
                     };
-                    self.active_field_mut().insert_str(&clean, max, upper);
+                    if let Some(field) = self.active_field_mut() {
+                        field.insert_str(&clean, max, upper);
+                    }
                     self.sync_legacy_fields();
                     if self.login.error_text.take().is_some() {
                         self.resize_for_state(window);
