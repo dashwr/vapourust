@@ -2,13 +2,14 @@
 
 use crate::actions::{OnAction, UiAction};
 use crate::components::{
-    btn_secondary, continuous_slider, drive_pill, segmented_bar, toggle_switch,
+    btn_secondary, continuous_slider, drive_pill, hover_glow_shadow, segmented_bar, toggle_switch,
+    with_alpha,
 };
 use crate::icons::{icon_svg, IconId};
 use crate::menus::MenuAction;
 use crate::theme::{ThemeColors, ThemeId};
 use gpui::{
-    div, ease_out_quint, prelude::*, px, rgb, Animation, AnimationExt as _, Div, SharedString,
+    div, ease_out_quint, prelude::*, px, rgb, rgba, Animation, AnimationExt as _, Div, SharedString,
 };
 use std::time::Duration;
 
@@ -1643,7 +1644,15 @@ fn interactive_toggle_row(
         .border_1()
         .border_color(rgb(colors.bg_surface_alt))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .hover({
+            let bg_elevated = colors.bg_elevated;
+            let accent = colors.accent;
+            move |s| {
+                s.bg(rgb(bg_elevated))
+                    .border_color(rgba(with_alpha(accent, 0x66)))
+                    .shadow(vec![hover_glow_shadow(accent, 0x26, 10.0, 0.0)])
+            }
+        })
         .on_click(move |_ev, win, cx| {
             on_toggle(
                 UiAction::ToggleSettingFlag {
@@ -1707,7 +1716,15 @@ fn interactive_action_row(
         .border_1()
         .border_color(rgb(colors.bg_surface_alt))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .hover({
+            let bg_elevated = colors.bg_elevated;
+            let accent = colors.accent;
+            move |s| {
+                s.bg(rgb(bg_elevated))
+                    .border_color(rgba(with_alpha(accent, 0x66)))
+                    .shadow(vec![hover_glow_shadow(accent, 0x26, 10.0, 0.0)])
+            }
+        })
         .on_click(move |_ev, win, cx| {
             on_click(
                 UiAction::RunSettingAction {
@@ -1745,37 +1762,16 @@ fn interactive_button(
     on_action: &OnAction,
 ) -> gpui::Stateful<Div> {
     let on_click = on_action.clone();
-    div()
-        .id(id)
-        .px(px(14.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
-        .bg(rgb(colors.bg_surface_alt))
-        .border_1()
-        .border_color(rgb(colors.bg_elevated))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
-        .on_click(move |_ev, win, cx| {
-            on_click(
-                UiAction::RunSettingAction {
-                    key: key.to_string(),
-                    title: label.to_string(),
-                },
-                win,
-                cx,
-            );
-        })
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(colors.text_primary))
-                .child(label),
-        )
+    btn_secondary(id, label, colors).on_click(move |_ev, win, cx| {
+        on_click(
+            UiAction::RunSettingAction {
+                key: key.to_string(),
+                title: label.to_string(),
+            },
+            win,
+            cx,
+        );
+    })
 }
 
 #[cfg(test)]

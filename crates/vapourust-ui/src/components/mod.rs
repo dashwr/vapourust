@@ -7,10 +7,37 @@ use crate::actions::{OnAction, UiAction};
 use crate::icons::{icon_svg, IconId};
 use crate::theme::ThemeColors;
 use gpui::{
-    div, ease_out_quint, prelude::*, px, relative, rgb, rgba, Animation, AnimationExt as _, Div,
-    ElementId, SharedString, Stateful,
+    div, ease_out_quint, point, prelude::*, px, relative, rgb, rgba, Animation, AnimationExt as _,
+    BoxShadow, Div, ElementId, SharedString, Stateful,
 };
 use std::time::Duration;
+
+/// Converts a 24-bit `0xRRGGBB` color and 8-bit alpha into a `0xRRGGBBAA` `u32`.
+pub const fn with_alpha(rgb_hex: u32, alpha: u8) -> u32 {
+    (rgb_hex << 8) | (alpha as u32)
+}
+
+/// Builds a soft outer glow `BoxShadow` for button hover states.
+pub fn hover_glow_shadow(color_rgb: u32, alpha: u8, blur_px: f32, spread_px: f32) -> BoxShadow {
+    BoxShadow {
+        color: rgba(with_alpha(color_rgb, alpha)).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(blur_px),
+        spread_radius: px(spread_px),
+        inset: false,
+    }
+}
+
+/// Builds a subtle top-edge inner highlight `BoxShadow` for hovered buttons.
+pub fn hover_inner_highlight() -> BoxShadow {
+    BoxShadow {
+        color: rgba(0xffffff28).into(),
+        offset: point(px(0.0), px(1.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(0.0),
+        inset: true,
+    }
+}
 
 /// Primary action button styled with the theme accent color.
 pub fn btn_primary(
@@ -18,17 +45,24 @@ pub fn btn_primary(
     label: impl Into<SharedString>,
     colors: &ThemeColors,
 ) -> Stateful<Div> {
+    let accent = colors.accent;
     div()
         .id(id)
         .px(px(16.0))
         .py(px(8.0))
         .rounded(px(8.0))
-        .bg(rgb(colors.accent))
+        .bg(rgb(accent))
         .text_color(rgb(colors.bg_window))
         .text_sm()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
+        .hover(move |s| {
+            s.opacity(0.95).shadow(vec![
+                hover_glow_shadow(accent, 0x66, 14.0, 1.0),
+                hover_inner_highlight(),
+            ])
+        })
+        .active(|s| s.opacity(0.85))
         .child(label.into())
 }
 
@@ -38,17 +72,24 @@ pub fn btn_play(
     label: impl Into<SharedString>,
     colors: &ThemeColors,
 ) -> Stateful<Div> {
+    let play_green = colors.play_green;
     div()
         .id(id)
         .px(px(20.0))
         .py(px(8.0))
         .rounded(px(8.0))
-        .bg(rgb(colors.play_green))
+        .bg(rgb(play_green))
         .text_color(rgb(colors.text_primary))
         .text_sm()
         .font_weight(gpui::FontWeight::BOLD)
         .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
+        .hover(move |s| {
+            s.opacity(0.95).shadow(vec![
+                hover_glow_shadow(play_green, 0x66, 14.0, 1.0),
+                hover_inner_highlight(),
+            ])
+        })
+        .active(|s| s.opacity(0.85))
         .child(label.into())
 }
 
@@ -58,6 +99,8 @@ pub fn btn_secondary(
     label: impl Into<SharedString>,
     colors: &ThemeColors,
 ) -> Stateful<Div> {
+    let bg_surface_alt = colors.bg_surface_alt;
+    let accent = colors.accent;
     div()
         .id(id)
         .px(px(16.0))
@@ -65,21 +108,31 @@ pub fn btn_secondary(
         .rounded(px(8.0))
         .bg(rgb(colors.bg_elevated))
         .border_1()
-        .border_color(rgb(colors.bg_surface_alt))
+        .border_color(rgb(bg_surface_alt))
         .text_color(rgb(colors.text_primary))
         .text_sm()
         .font_weight(gpui::FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_surface_alt)))
+        .hover(move |s| {
+            s.bg(rgb(bg_surface_alt))
+                .border_color(rgba(with_alpha(accent, 0x88)))
+                .shadow(vec![
+                    hover_glow_shadow(accent, 0x40, 12.0, 0.5),
+                    hover_inner_highlight(),
+                ])
+        })
+        .active(|s| s.opacity(0.88))
         .child(label.into())
 }
 
-/// Binary toggle switch on a 4px grid (40x20px track, 14px knob).
+/// Binary toggle switch on a 4px grid (40x20px track, 14px knob) with flip animation.
 pub fn toggle_switch(
     id: impl Into<ElementId>,
     checked: bool,
     colors: &ThemeColors,
 ) -> Stateful<Div> {
+    let elem_id: ElementId = id.into();
+    let anim_id: SharedString = format!("{elem_id:?}-flip-{}", checked as u8).into();
     let track_bg = if checked {
         colors.accent
     } else {
@@ -90,9 +143,11 @@ pub fn toggle_switch(
     } else {
         colors.text_muted
     };
+    let accent = colors.accent;
+    let knob_bg = colors.text_primary;
 
     div()
-        .id(id)
+        .id(elem_id)
         .w(px(40.0))
         .h(px(20.0))
         .p(px(2.0))
@@ -102,15 +157,36 @@ pub fn toggle_switch(
         .border_color(rgb(border_col))
         .flex()
         .items_center()
-        .when(checked, |this| this.justify_end())
-        .when(!checked, |this| this.justify_start())
         .cursor_pointer()
+        .hover(move |s| {
+            s.shadow(vec![
+                hover_glow_shadow(accent, 0x48, 10.0, 0.5),
+                hover_inner_highlight(),
+            ])
+        })
         .child(
             div()
-                .w(px(14.0))
                 .h(px(14.0))
                 .rounded(px(7.0))
-                .bg(rgb(colors.text_primary)),
+                .bg(rgb(knob_bg))
+                .shadow(vec![BoxShadow {
+                    color: rgba(0x00000044).into(),
+                    offset: point(px(0.0), px(1.0)),
+                    blur_radius: px(2.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                }])
+                .with_animation(
+                    anim_id,
+                    Animation::new(Duration::from_millis(165)).with_easing(ease_out_quint()),
+                    move |el, delta| {
+                        let t = if checked { delta } else { 1.0 - delta };
+                        let stretch = 4.0 * (1.0 - (2.0 * delta - 1.0).abs());
+                        let knob_w = 14.0 + stretch;
+                        let offset = t * (20.0 - stretch);
+                        el.w(px(knob_w)).ml(px(offset))
+                    },
+                ),
         )
 }
 

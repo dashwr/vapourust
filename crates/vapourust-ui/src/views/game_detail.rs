@@ -1,7 +1,7 @@
 //! Game detail view with hero header, action bar, Chromium web link bar, and activity feed.
 
 use crate::actions::{GameWebRoute, OnAction, UiAction};
-use crate::components::modal_shell;
+use crate::components::{hover_glow_shadow, hover_inner_highlight, modal_shell, with_alpha};
 use crate::icons::{icon_svg, IconId};
 use crate::menus::MenuId;
 use crate::theme::ThemeColors;
@@ -165,7 +165,15 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
         .rounded(px(8.0))
         .bg(rgb(colors.play_green))
         .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
+        .hover({
+            let play_green = colors.play_green;
+            move |s| {
+                s.opacity(0.95).shadow(vec![
+                    hover_glow_shadow(play_green, 0x66, 14.0, 1.0),
+                    hover_inner_highlight(),
+                ])
+            }
+        })
         .on_click(move |_ev, win, cx| {
             on_play(UiAction::LaunchGame(app_id), win, cx);
         })
@@ -201,7 +209,18 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
         .border_1()
         .border_color(rgb(colors.bg_elevated))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .hover({
+            let bg_elevated = colors.bg_elevated;
+            let accent = colors.accent;
+            move |s| {
+                s.bg(rgb(bg_elevated))
+                    .border_color(rgba(with_alpha(accent, 0x88)))
+                    .shadow(vec![
+                        hover_glow_shadow(accent, 0x40, 12.0, 0.5),
+                        hover_inner_highlight(),
+                    ])
+            }
+        })
         .on_click(move |_ev, win, cx| {
             on_fav(UiAction::ToggleFavorite(app_id), win, cx);
         })
@@ -216,7 +235,18 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
         .border_1()
         .border_color(rgb(colors.bg_elevated))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .hover({
+            let bg_elevated = colors.bg_elevated;
+            let accent = colors.accent;
+            move |s| {
+                s.bg(rgb(bg_elevated))
+                    .border_color(rgba(with_alpha(accent, 0x88)))
+                    .shadow(vec![
+                        hover_glow_shadow(accent, 0x40, 12.0, 0.5),
+                        hover_inner_highlight(),
+                    ])
+            }
+        })
         .on_click(move |_ev, win, cx| {
             on_ach(UiAction::ToggleAchievementsModal(true), win, cx);
         })
@@ -232,7 +262,18 @@ fn render_action_bar(game: &GameItem, colors: &ThemeColors, on_action: &OnAction
         .border_1()
         .border_color(rgb(colors.bg_elevated))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .hover({
+            let bg_elevated = colors.bg_elevated;
+            let accent = colors.accent;
+            move |s| {
+                s.bg(rgb(bg_elevated))
+                    .border_color(rgba(with_alpha(accent, 0x88)))
+                    .shadow(vec![
+                        hover_glow_shadow(accent, 0x40, 12.0, 0.5),
+                        hover_inner_highlight(),
+                    ])
+            }
+        })
         .on_click(move |ev, win, cx| {
             let pos = ev.position();
             on_settings(
@@ -613,7 +654,15 @@ fn render_review_modal(game: &GameItem, colors: &ThemeColors, on_action: &OnActi
         .rounded(px(4.0))
         .bg(rgb(colors.play_green))
         .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
+        .hover({
+            let play_green = colors.play_green;
+            move |s| {
+                s.opacity(0.95).shadow(vec![
+                    hover_glow_shadow(play_green, 0x66, 14.0, 1.0),
+                    hover_inner_highlight(),
+                ])
+            }
+        })
         .on_click(move |_ev, win, cx| {
             on_submit(UiAction::ToggleReviewModal(false), win, cx);
         })
