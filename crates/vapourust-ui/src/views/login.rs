@@ -117,6 +117,8 @@ pub fn render_login_view(
         .child(
             div()
                 .flex_1()
+                .min_h_0()
+                .overflow_hidden()
                 .w_full()
                 .px(px(32.0))
                 .py(px(18.0))

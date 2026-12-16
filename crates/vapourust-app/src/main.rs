@@ -1670,8 +1670,8 @@ impl LoginWindow {
                     (680.0, 375.0)
                 }
             }
-            LoginStep::SteamGuard => (480.0, 320.0),
-            LoginStep::LibrarySetup => (520.0, 290.0),
+            LoginStep::SteamGuard => (480.0, 356.0),
+            LoginStep::LibrarySetup => (520.0, 310.0),
         };
         if self.login.error_text.is_some() {
             h += 38.0;
