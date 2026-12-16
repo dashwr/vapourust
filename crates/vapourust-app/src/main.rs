@@ -326,6 +326,25 @@ impl VapourustShell {
                                     steam_id: f.steam_id,
                                 })
                                 .collect();
+                            shell.roster.friends = friend_summaries
+                                .iter()
+                                .map(|f| steam_social::friends::FriendProfile {
+                                    steam_id: f.steam_id,
+                                    persona_name: f.persona_name.clone(),
+                                    nickname: None,
+                                    state: if let Some(game_name) = &f.game_extra_info {
+                                        steam_social::friends::PersonaState::InGame {
+                                            app_id: f.game_id.unwrap_or(0),
+                                            game_name: game_name.clone(),
+                                        }
+                                    } else if f.persona_state > 0 {
+                                        steam_social::friends::PersonaState::Online
+                                    } else {
+                                        steam_social::friends::PersonaState::Offline
+                                    },
+                                    favorite: false,
+                                })
+                                .collect();
                         }
                         for og in owned_games.into_iter().chain(recent_games) {
                             if is_steam_tool(og.app_id, &og.name) {
@@ -388,12 +407,24 @@ impl VapourustShell {
         }
         let cache_dir = self.paths.cache_dir.clone();
         let steam_root = self.steam_root.clone();
-        let top_games: Vec<(u32, String, Option<std::path::PathBuf>)> = self
+        let top_games: Vec<(
+            u32,
+            String,
+            Option<std::path::PathBuf>,
+            Option<std::path::PathBuf>,
+        )> = self
             .library
             .games
             .iter()
             .take(8)
-            .map(|g| (g.app_id, g.name.clone(), g.artwork.header.clone()))
+            .map(|g| {
+                (
+                    g.app_id,
+                    g.name.clone(),
+                    g.artwork.header.clone(),
+                    g.artwork.icon.clone(),
+                )
+            })
             .collect();
         let missing_art: Vec<u32> = self
             .library
@@ -410,9 +441,53 @@ impl VapourustShell {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            let events_cache = cache_dir.join("events");
+            let _ = std::fs::create_dir_all(&events_cache);
             let mut news_raw: Vec<(u64, vapourust_ui::views::deck_mode::NewsCardItem)> = Vec::new();
-            for (app_id, game_name, header_image) in top_games {
-                if let Ok(items) = steam_net::api::fetch_news_for_app_live(app_id, 2) {
+            for (app_id, game_name, header_image, game_icon) in top_games {
+                let events =
+                    steam_net::api::fetch_partner_events_live(app_id, 2).unwrap_or_default();
+                if !events.is_empty() {
+                    for ev in events {
+                        let age_secs = now_unix.saturating_sub(ev.date);
+                        let date_label = if age_secs < 86_400 {
+                            "Today".to_string()
+                        } else if age_secs < 172_800 {
+                            "Yesterday".to_string()
+                        } else if age_secs < 604_800 {
+                            format!("{} days ago", age_secs / 86_400)
+                        } else {
+                            format!("{} weeks ago", (age_secs / 604_800).max(1))
+                        };
+                        let mut cover_path = header_image.clone();
+                        if let Some(img_url) = &ev.image_url {
+                            let dest = events_cache.join(format!("{}.jpg", ev.gid));
+                            if !dest.is_file() {
+                                let _ = std::process::Command::new("curl")
+                                    .args(["-fsSL", "--max-time", "5", "-o"])
+                                    .arg(&dest)
+                                    .arg(img_url)
+                                    .status();
+                            }
+                            if dest.is_file() {
+                                cover_path = Some(dest);
+                            }
+                        }
+                        news_raw.push((
+                            ev.date,
+                            vapourust_ui::views::deck_mode::NewsCardItem {
+                                app_id,
+                                game_name: game_name.clone(),
+                                title: ev.title,
+                                snippet: ev.subtitle,
+                                date_label,
+                                url: ev.url,
+                                header_image: cover_path,
+                                game_icon: game_icon.clone(),
+                            },
+                        ));
+                    }
+                } else if let Ok(items) = steam_net::api::fetch_news_for_app_live(app_id, 2) {
                     for item in items {
                         let age_secs = now_unix.saturating_sub(item.date);
                         let date_label = if age_secs < 86_400 {
@@ -438,6 +513,7 @@ impl VapourustShell {
                                 date_label,
                                 url: item.url,
                                 header_image: header_image.clone(),
+                                game_icon: game_icon.clone(),
                             },
                         ));
                     }
@@ -520,22 +596,57 @@ impl VapourustShell {
             return;
         };
         let steam_id = session.steam_id;
+        let ach_cache_dir = self
+            .paths
+            .cache_dir
+            .join("achievements")
+            .join(app_id.to_string());
         self.game_detail.achievements_loading = true;
         self.game_detail.achievements.clear();
 
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let progress =
-                steam_net::api::fetch_player_achievements_live(&access_token, steam_id, app_id)
-                    .unwrap_or_default();
-            let mut list = Vec::new();
-            if progress.total > 0 {
+            let raw = steam_net::api::fetch_game_achievements_live(&access_token, steam_id, app_id)
+                .unwrap_or_default();
+            let _ = std::fs::create_dir_all(&ach_cache_dir);
+            let mut list = Vec::with_capacity(raw.len());
+            for (idx, item) in raw.into_iter().enumerate() {
+                let icon_url = if item.achieved {
+                    &item.icon_url
+                } else {
+                    &item.icon_gray_url
+                };
+                let mut icon_path = None;
+                if !icon_url.is_empty() && idx < 24 {
+                    let safe_name: String = item
+                        .api_name
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '_' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    let dest = ach_cache_dir.join(format!("{safe_name}.jpg"));
+                    if !dest.is_file() {
+                        let _ = std::process::Command::new("curl")
+                            .args(["-fsSL", "--max-time", "4", "-o"])
+                            .arg(&dest)
+                            .arg(icon_url)
+                            .status();
+                    }
+                    if dest.is_file() {
+                        icon_path = Some(dest);
+                    }
+                }
                 list.push(vapourust_ui::views::game_detail::AchievementEntry {
-                    name: format!(
-                        "{} / {} achievements unlocked",
-                        progress.unlocked, progress.total
-                    ),
-                    achieved: progress.unlocked > 0,
+                    name: item.name,
+                    description: item.description,
+                    achieved: item.achieved,
+                    unlock_time: item.unlock_time,
+                    icon_path,
                 });
             }
             let _ = tx.send(list);
@@ -1437,6 +1548,11 @@ impl VapourustShell {
                 if page == DeckPage::Friends && !self.has_controller() {
                     self.open_friends_window(cx);
                 } else {
+                    if let DeckPage::GameDetail(app_id) = page {
+                        self.deck_mode.selected_app_id = Some(app_id);
+                        self.library.selected_app_id = Some(app_id);
+                        self.fetch_achievements_for_app(app_id, cx);
+                    }
                     self.push_deck_page(page);
                 }
             }

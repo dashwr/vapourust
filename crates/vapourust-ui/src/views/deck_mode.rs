@@ -127,6 +127,7 @@ pub struct NewsCardItem {
     pub date_label: String,
     pub url: String,
     pub header_image: Option<std::path::PathBuf>,
+    pub game_icon: Option<std::path::PathBuf>,
 }
 
 /// UI state for Deck Mode.
@@ -754,40 +755,48 @@ fn render_deck_news_card(
         .flex()
         .flex_col();
 
+    card = card.child(
+        div()
+            .px(px(12.0))
+            .pt(px(8.0))
+            .pb(px(4.0))
+            .text_xs()
+            .text_color(rgb(colors.text_muted))
+            .child(SharedString::from(item.date_label.clone())),
+    );
+
     if let Some(hdr) = &item.header_image {
         card = card.child(
             img(hdr.clone())
                 .w_full()
-                .h(px(110.0))
+                .h(px(136.0))
                 .object_fit(ObjectFit::Cover),
         );
     }
 
+    let mut game_row = div().flex().flex_row().items_center().gap(px(6.0));
+    if let Some(icon_path) = &item.game_icon {
+        game_row = game_row.child(
+            img(icon_path.clone())
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded(px(3.0))
+                .object_fit(ObjectFit::Cover),
+        );
+    }
+    game_row = game_row.child(
+        div()
+            .text_xs()
+            .text_color(rgb(colors.text_secondary))
+            .child(SharedString::from(item.game_name.clone())),
+    );
+
     card.child(
         div()
-            .p(px(14.0))
+            .p(px(12.0))
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(colors.accent))
-                            .child(SharedString::from(item.game_name.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(colors.text_muted))
-                            .child(SharedString::from(item.date_label.clone())),
-                    ),
-            )
             .child(
                 div()
                     .text_sm()
@@ -795,12 +804,7 @@ fn render_deck_news_card(
                     .text_color(rgb(colors.text_primary))
                     .child(SharedString::from(item.title.clone())),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(colors.text_secondary))
-                    .child(SharedString::from(item.snippet.clone())),
-            ),
+            .child(game_row),
     )
 }
 

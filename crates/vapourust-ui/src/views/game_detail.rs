@@ -16,7 +16,10 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AchievementEntry {
     pub name: String,
+    pub description: String,
     pub achieved: bool,
+    pub unlock_time: u64,
+    pub icon_path: Option<std::path::PathBuf>,
 }
 
 /// UI state for the game detail view.
@@ -429,7 +432,41 @@ fn render_activity_body(
                                 ))),
                         ),
                 )
-                .child(
+                .child({
+                    let unlocked = detail.achievements.iter().filter(|a| a.achieved).count();
+                    let total = detail.achievements.len();
+                    let summary_text = if detail.achievements_loading {
+                        "Loading achievements...".to_string()
+                    } else if total == 0 {
+                        "No achievements recorded".to_string()
+                    } else {
+                        format!("{unlocked} / {total} unlocked")
+                    };
+                    let mut icons_row = div().flex().flex_row().items_center().gap(px(6.0)).pt(px(2.0));
+                    for ach in detail.achievements.iter().filter(|a| a.achieved).take(4) {
+                        if let Some(icon_path) = &ach.icon_path {
+                            icons_row = icons_row.child(
+                                img(icon_path.clone())
+                                    .w(px(36.0))
+                                    .h(px(36.0))
+                                    .rounded(px(4.0))
+                                    .object_fit(ObjectFit::Cover),
+                            );
+                        } else {
+                            icons_row = icons_row.child(
+                                div()
+                                    .w(px(36.0))
+                                    .h(px(36.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(colors.bg_elevated))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon_svg(IconId::Star, 16.0, colors.accent)),
+                            );
+                        }
+                    }
+
                     div()
                         .id("game-detail-activity-ach")
                         .w(px(280.0))
@@ -457,9 +494,13 @@ fn render_activity_body(
                             div()
                                 .text_xs()
                                 .text_color(rgb(colors.text_secondary))
-                                .child("12 / 15 unlocked — click to inspect"),
-                        ),
-                )
+                                .child(SharedString::from(summary_text)),
+                        )
+                        .when(
+                            detail.achievements.iter().any(|a| a.achieved),
+                            |el| el.child(icons_row),
+                        )
+                })
                 .child(
                     div()
                         .id("game-detail-activity-notes")
@@ -665,6 +706,62 @@ fn render_achievements_modal(
         .gap(px(6.0));
 
     for ach in &detail.achievements {
+        let icon_el = if let Some(icon_path) = &ach.icon_path {
+            img(icon_path.clone())
+                .w(px(36.0))
+                .h(px(36.0))
+                .rounded(px(4.0))
+                .flex_shrink_0()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element()
+        } else {
+            div()
+                .w(px(36.0))
+                .h(px(36.0))
+                .rounded(px(4.0))
+                .flex_shrink_0()
+                .bg(rgb(colors.bg_elevated))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_svg(
+                    IconId::Star,
+                    16.0,
+                    if ach.achieved {
+                        colors.accent
+                    } else {
+                        colors.text_muted
+                    },
+                ))
+                .into_any_element()
+        };
+
+        let mut text_col = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(if ach.achieved {
+                        colors.text_primary
+                    } else {
+                        colors.text_muted
+                    }))
+                    .child(SharedString::from(ach.name.clone())),
+            );
+        if !ach.description.is_empty() {
+            text_col = text_col.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(colors.text_muted))
+                    .child(SharedString::from(ach.description.clone())),
+            );
+        }
+
         list = list.child(
             div()
                 .px(px(10.0))
@@ -677,18 +774,12 @@ fn render_achievements_modal(
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
+                .child(icon_el)
+                .child(text_col)
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(rgb(if ach.achieved {
-                            colors.text_primary
-                        } else {
-                            colors.text_muted
-                        }))
-                        .child(SharedString::from(ach.name.clone())),
-                )
-                .child(
-                    div()
+                        .flex_shrink_0()
                         .text_xs()
                         .text_color(rgb(if ach.achieved {
                             colors.status_online
