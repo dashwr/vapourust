@@ -1,14 +1,16 @@
 //! Game detail view with hero header, action bar, Chromium web link bar, and activity feed.
 
 use crate::actions::{GameWebRoute, OnAction, UiAction};
-use crate::components::{hover_glow_shadow, hover_inner_highlight, modal_shell, with_alpha};
+use crate::components::{
+    hover_glow_shadow, hover_inner_highlight, modal_shell, toggle_switch, with_alpha,
+};
 use crate::icons::{icon_svg, IconId};
 use crate::menus::MenuId;
 use crate::theme::ThemeColors;
 use crate::views::library::GameItem;
 use gpui::{
-    div, ease_out_quint, img, prelude::*, px, rgb, rgba, Animation, AnimationExt, Div, ObjectFit,
-    SharedString,
+    div, ease_out_quint, img, prelude::*, px, relative, rgb, rgba, Animation, AnimationExt, Div,
+    ObjectFit, SharedString,
 };
 use std::time::Duration;
 
@@ -30,6 +32,12 @@ pub struct GameDetailState {
     pub notes_text: String,
     pub achievements: Vec<AchievementEntry>,
     pub achievements_loading: bool,
+    pub show_global_stats: bool,
+    pub pin_achievements: bool,
+    /// `0` = All Achievements, `1` = Unlocked, `2` = Locked.
+    pub ach_filter: u8,
+    /// `0` = Unlock Date, `1` = Name.
+    pub ach_sort: u8,
 }
 
 /// Renders the game detail view with hero header, action bar, Chromium link bar,
@@ -709,6 +717,131 @@ fn render_review_modal(game: &GameItem, colors: &ThemeColors, on_action: &OnActi
     modal_shell("Write a Review", body, colors)
 }
 
+fn format_unlock_date(unix_secs: u64) -> String {
+    if unix_secs == 0 {
+        return "Unlocked".to_string();
+    }
+    // Simple UTC YYYY-MM-DD formatting from unix seconds without extra deps.
+    let days = (unix_secs / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    let month_name = match m {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        _ => "Dec",
+    };
+    format!("Unlocked {month_name} {d}, {year}")
+}
+
+fn render_achievement_row(ach: &AchievementEntry, colors: &ThemeColors) -> Div {
+    let icon_el = if let Some(icon_path) = &ach.icon_path {
+        img(icon_path.clone())
+            .w(px(48.0))
+            .h(px(48.0))
+            .rounded(px(4.0))
+            .flex_shrink_0()
+            .object_fit(ObjectFit::Cover)
+            .when(!ach.achieved, |el| el.opacity(0.45))
+            .into_any_element()
+    } else {
+        div()
+            .w(px(48.0))
+            .h(px(48.0))
+            .rounded(px(4.0))
+            .flex_shrink_0()
+            .bg(rgb(colors.bg_elevated))
+            .border_1()
+            .border_color(rgb(colors.bg_surface_alt))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!ach.achieved, |el| el.opacity(0.45))
+            .child(icon_svg(
+                IconId::Star,
+                20.0,
+                if ach.achieved {
+                    colors.accent
+                } else {
+                    colors.text_muted
+                },
+            ))
+            .into_any_element()
+    };
+
+    let mut text_col = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(if ach.achieved {
+                    colors.text_primary
+                } else {
+                    colors.text_secondary
+                }))
+                .child(SharedString::from(ach.name.clone())),
+        );
+    if !ach.description.is_empty() {
+        text_col = text_col.child(
+            div()
+                .text_xs()
+                .text_color(rgb(colors.text_muted))
+                .child(SharedString::from(ach.description.clone())),
+        );
+    }
+
+    let status_text = if ach.achieved {
+        format_unlock_date(ach.unlock_time)
+    } else {
+        "Locked".to_string()
+    };
+
+    div()
+        .w_full()
+        .py(px(10.0))
+        .border_b_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(14.0))
+        .child(icon_el)
+        .child(text_col)
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(rgb(if ach.achieved {
+                    colors.text_secondary
+                } else {
+                    colors.text_muted
+                }))
+                .child(SharedString::from(status_text)),
+        )
+}
+
 fn render_achievements_modal(
     game: &GameItem,
     detail: &GameDetailState,
@@ -716,142 +849,401 @@ fn render_achievements_modal(
     on_action: &OnAction,
 ) -> Div {
     let on_close = on_action.clone();
+    let on_global = on_action.clone();
+    let on_pin = on_action.clone();
+    let on_filter = on_action.clone();
+    let on_sort = on_action.clone();
+
+    let total = detail.achievements.len();
+    let unlocked_count = detail.achievements.iter().filter(|a| a.achieved).count();
+    let pct = if total > 0 {
+        ((unlocked_count as f32 / total as f32) * 100.0).round() as u32
+    } else {
+        0
+    };
+    let pct_frac = if total > 0 {
+        (unlocked_count as f32 / total as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
     let close_btn = div()
-        .id("achievements-close")
-        .px(px(12.0))
-        .py(px(7.0))
-        .rounded(px(4.0))
-        .bg(rgb(colors.bg_surface_alt))
+        .id("achievements-close-x")
+        .w(px(30.0))
+        .h(px(30.0))
+        .rounded(px(15.0))
+        .bg(rgb(colors.bg_elevated))
         .border_1()
-        .border_color(rgb(colors.bg_elevated))
+        .border_color(rgb(colors.bg_surface_alt))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .hover({
+            let bg_surface_alt = colors.bg_surface_alt;
+            let accent = colors.accent;
+            move |s| {
+                s.bg(rgb(bg_surface_alt))
+                    .border_color(rgba(with_alpha(accent, 0x88)))
+                    .shadow(vec![
+                        hover_glow_shadow(accent, 0x40, 10.0, 0.5),
+                        hover_inner_highlight(),
+                    ])
+            }
+        })
+        .flex()
+        .items_center()
+        .justify_center()
         .on_click(move |_ev, win, cx| {
             on_close(UiAction::ToggleAchievementsModal(false), win, cx);
         })
-        .text_xs()
-        .text_color(rgb(colors.text_primary))
-        .child("Close");
+        .child(icon_svg(IconId::X, 14.0, colors.text_primary));
 
-    let unlocked = detail.achievements.iter().filter(|a| a.achieved).count();
-    let total = detail.achievements.len();
-    let summary = if detail.achievements_loading {
-        format!("Loading achievements for {}...", game.name)
-    } else if total == 0 {
-        format!("No achievements available for {}.", game.name)
+    let cover_el = if let Some(cover) = &game.artwork.cover_600x900 {
+        img(cover.clone())
+            .w(px(88.0))
+            .h(px(132.0))
+            .rounded(px(4.0))
+            .flex_shrink_0()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element()
     } else {
-        format!(
-            "Unlocked {unlocked} of {total} achievements in {}.",
-            game.name
-        )
+        div()
+            .w(px(88.0))
+            .h(px(132.0))
+            .rounded(px(4.0))
+            .flex_shrink_0()
+            .bg(rgb(colors.bg_surface_alt))
+            .border_1()
+            .border_color(rgb(colors.bg_elevated))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon_svg(IconId::Star, 26.0, colors.accent))
+            .into_any_element()
     };
 
-    let mut list = div()
-        .id("achievements-list-scroll")
-        .max_h(px(260.0))
-        .overflow_y_scroll()
+    let progress_summary = if detail.achievements_loading {
+        "Loading achievements...".to_string()
+    } else {
+        format!("{unlocked_count}/{total} achievements unlocked ({pct}%)")
+    };
+
+    let header_info = div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(6.0));
-
-    for ach in &detail.achievements {
-        let icon_el = if let Some(icon_path) = &ach.icon_path {
-            img(icon_path.clone())
-                .w(px(36.0))
-                .h(px(36.0))
-                .rounded(px(4.0))
-                .flex_shrink_0()
-                .object_fit(ObjectFit::Cover)
-                .into_any_element()
-        } else {
+        .justify_between()
+        .gap(px(10.0))
+        .child(
             div()
-                .w(px(36.0))
-                .h(px(36.0))
-                .rounded(px(4.0))
-                .flex_shrink_0()
-                .bg(rgb(colors.bg_elevated))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon_svg(
-                    IconId::Star,
-                    16.0,
-                    if ach.achieved {
-                        colors.accent
-                    } else {
-                        colors.text_muted
-                    },
-                ))
-                .into_any_element()
-        };
-
-        let mut text_col = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(if ach.achieved {
-                        colors.text_primary
-                    } else {
-                        colors.text_muted
-                    }))
-                    .child(SharedString::from(ach.name.clone())),
-            );
-        if !ach.description.is_empty() {
-            text_col = text_col.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(colors.text_muted))
-                    .child(SharedString::from(ach.description.clone())),
-            );
-        }
-
-        list = list.child(
-            div()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .bg(rgb(colors.bg_surface))
-                .border_1()
-                .border_color(rgb(colors.bg_surface_alt))
                 .flex()
                 .flex_row()
-                .items_center()
+                .items_start()
                 .justify_between()
-                .gap(px(10.0))
-                .child(icon_el)
-                .child(text_col)
+                .gap(px(12.0))
                 .child(
                     div()
-                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rgb(colors.text_primary))
+                                .child(SharedString::from(game.name.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child(SharedString::from(format!(
+                                    "Achievements: {unlocked_count} / {total}  |  Playtime: {:.1} hours",
+                                    game.playtime_hours
+                                ))),
+                        ),
+                )
+                .child(close_btn),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
                         .text_xs()
-                        .text_color(rgb(if ach.achieved {
-                            colors.status_online
-                        } else {
-                            colors.text_muted
-                        }))
-                        .child(if ach.achieved { "Unlocked" } else { "Locked" }),
+                        .text_color(rgb(colors.text_primary))
+                        .child(SharedString::from(progress_summary)),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(6.0))
+                        .rounded(px(3.0))
+                        .bg(rgb(colors.bg_input))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(pct_frac))
+                                .rounded(px(3.0))
+                                .bg(rgb(colors.accent)),
+                        ),
                 ),
         );
-    }
 
-    let body = div()
+    let mut hero_banner = div()
+        .relative()
+        .w_full()
+        .p(px(20.0))
+        .bg(rgb(colors.bg_sidebar))
+        .overflow_hidden();
+    if let Some(hero) = &game.artwork.hero {
+        hero_banner = hero_banner.child(
+            img(hero.clone())
+                .absolute()
+                .inset_0()
+                .w_full()
+                .h_full()
+                .object_fit(ObjectFit::Cover)
+                .opacity(0.22),
+        );
+    }
+    hero_banner = hero_banner.child(
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(16.0))
+            .child(cover_el)
+            .child(header_info),
+    );
+
+    let filter_label = match detail.ach_filter {
+        1 => "Unlocked",
+        2 => "Locked",
+        _ => "All Achievements",
+    };
+    let sort_label = match detail.ach_sort {
+        1 => "Name",
+        _ => "Unlock Date",
+    };
+
+    let toolbar = div()
+        .w_full()
+        .px(px(20.0))
+        .py(px(10.0))
+        .bg(rgb(colors.bg_surface))
+        .border_y_1()
+        .border_color(rgb(colors.bg_surface_alt))
         .flex()
-        .flex_col()
+        .flex_row()
+        .items_center()
+        .justify_between()
         .gap(px(12.0))
         .child(
             div()
-                .text_xs()
-                .text_color(rgb(colors.text_secondary))
-                .child(SharedString::from(summary)),
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .id("ach-global-wrap")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .on_click(move |_ev, win, cx| {
+                            on_global(UiAction::ToggleAchGlobalStats, win, cx);
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child("Show Global Stats"),
+                        )
+                        .child(toggle_switch(
+                            "ach-global-toggle",
+                            detail.show_global_stats,
+                            colors,
+                        )),
+                )
+                .child(
+                    div()
+                        .id("ach-pin-wrap")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .on_click(move |_ev, win, cx| {
+                            on_pin(UiAction::ToggleAchPin, win, cx);
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(colors.text_secondary))
+                                .child("Pin Achievements"),
+                        )
+                        .child(toggle_switch(
+                            "ach-pin-toggle",
+                            detail.pin_achievements,
+                            colors,
+                        )),
+                ),
         )
-        .child(list)
-        .child(div().flex().flex_row().justify_end().child(close_btn));
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .id("ach-filter-pill")
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(colors.bg_elevated))
+                        .border_1()
+                        .border_color(rgb(colors.bg_surface_alt))
+                        .cursor_pointer()
+                        .hover({
+                            let bg_surface_alt = colors.bg_surface_alt;
+                            let accent = colors.accent;
+                            move |s| {
+                                s.bg(rgb(bg_surface_alt))
+                                    .border_color(rgba(with_alpha(accent, 0x88)))
+                                    .shadow(vec![hover_glow_shadow(accent, 0x35, 10.0, 0.0)])
+                            }
+                        })
+                        .on_click(move |_ev, win, cx| {
+                            on_filter(UiAction::CycleAchFilter, win, cx);
+                        })
+                        .text_xs()
+                        .text_color(rgb(colors.text_primary))
+                        .child(filter_label),
+                )
+                .child(
+                    div()
+                        .id("ach-sort-pill")
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(colors.bg_elevated))
+                        .border_1()
+                        .border_color(rgb(colors.bg_surface_alt))
+                        .cursor_pointer()
+                        .hover({
+                            let bg_surface_alt = colors.bg_surface_alt;
+                            let accent = colors.accent;
+                            move |s| {
+                                s.bg(rgb(bg_surface_alt))
+                                    .border_color(rgba(with_alpha(accent, 0x88)))
+                                    .shadow(vec![hover_glow_shadow(accent, 0x35, 10.0, 0.0)])
+                            }
+                        })
+                        .on_click(move |_ev, win, cx| {
+                            on_sort(UiAction::CycleAchSort, win, cx);
+                        })
+                        .text_xs()
+                        .text_color(rgb(colors.text_primary))
+                        .child(sort_label),
+                ),
+        );
 
-    modal_shell("Achievements", body, colors)
+    let mut unlocked_items: Vec<&AchievementEntry> =
+        detail.achievements.iter().filter(|a| a.achieved).collect();
+    let mut locked_items: Vec<&AchievementEntry> =
+        detail.achievements.iter().filter(|a| !a.achieved).collect();
+
+    if detail.ach_sort == 1 {
+        unlocked_items.sort_by_key(|a| a.name.to_lowercase());
+        locked_items.sort_by_key(|a| a.name.to_lowercase());
+    } else {
+        unlocked_items.sort_by_key(|a| std::cmp::Reverse(a.unlock_time));
+    }
+
+    let mut list = div()
+        .id("achievements-list-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(20.0))
+        .py(px(14.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0));
+
+    if detail.achievements_loading {
+        list = list.child(
+            div()
+                .py(px(24.0))
+                .text_xs()
+                .text_color(rgb(colors.text_muted))
+                .child("Loading achievements from Steam..."),
+        );
+    } else if total == 0 {
+        list = list.child(
+            div()
+                .py(px(24.0))
+                .text_xs()
+                .text_color(rgb(colors.text_muted))
+                .child(SharedString::from(format!(
+                    "No achievements available for {}.",
+                    game.name
+                ))),
+        );
+    } else {
+        if detail.ach_filter != 2 && !unlocked_items.is_empty() {
+            list = list.child(
+                div()
+                    .pb(px(4.0))
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.text_muted))
+                    .child(SharedString::from(format!(
+                        "UNLOCKED ACHIEVEMENTS ({})",
+                        unlocked_items.len()
+                    ))),
+            );
+            for ach in unlocked_items {
+                list = list.child(render_achievement_row(ach, colors));
+            }
+        }
+        if detail.ach_filter != 1 && !locked_items.is_empty() {
+            list = list.child(
+                div()
+                    .pt(px(12.0))
+                    .pb(px(4.0))
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.text_muted))
+                    .child(SharedString::from(format!(
+                        "LOCKED ACHIEVEMENTS ({})",
+                        locked_items.len()
+                    ))),
+            );
+            for ach in locked_items {
+                list = list.child(render_achievement_row(ach, colors));
+            }
+        }
+    }
+
+    div()
+        .w(px(760.0))
+        .h(px(540.0))
+        .rounded(px(10.0))
+        .bg(rgb(colors.bg_window))
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(hero_banner)
+        .child(toolbar)
+        .child(list)
 }

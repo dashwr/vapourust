@@ -1333,6 +1333,22 @@ impl VapourustShell {
                     self.game_detail.show_review_modal = false;
                 }
             }
+            UiAction::ToggleAchGlobalStats => {
+                self.sound.play(UiSound::Confirm);
+                self.game_detail.show_global_stats = !self.game_detail.show_global_stats;
+            }
+            UiAction::ToggleAchPin => {
+                self.sound.play(UiSound::Confirm);
+                self.game_detail.pin_achievements = !self.game_detail.pin_achievements;
+            }
+            UiAction::CycleAchFilter => {
+                self.sound.play(UiSound::Nav);
+                self.game_detail.ach_filter = (self.game_detail.ach_filter + 1) % 3;
+            }
+            UiAction::CycleAchSort => {
+                self.sound.play(UiSound::Nav);
+                self.game_detail.ach_sort = (self.game_detail.ach_sort + 1) % 2;
+            }
             UiAction::LaunchGame(app_id) => {
                 self.sound.play(UiSound::Confirm);
                 if self.process_manager.is_running(app_id) {
