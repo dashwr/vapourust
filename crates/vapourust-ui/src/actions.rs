@@ -142,6 +142,14 @@ pub enum UiAction {
     RepairStorageDrive(usize),
     ConfirmUninstallGame(u32),
     CancelUninstallGame,
+    ToggleSettingFlag {
+        key: String,
+        default: bool,
+    },
+    RunSettingAction {
+        key: String,
+        title: String,
+    },
 
     // Friends & Login
     SelectFriend(usize),

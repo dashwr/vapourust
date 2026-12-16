@@ -1375,7 +1375,7 @@ impl VapourustShell {
                                 );
                                 let overlay_env = steam_launch::overlay::build_overlay_env(
                                     &steam_launch::overlay::OverlayConfig {
-                                        enabled: true,
+                                        enabled: self.settings.toggle_value("ingame_overlay", true),
                                         fps_corner:
                                             steam_launch::overlay::OverlayCorner::from_index(
                                                 self.settings.fps_corner,
@@ -1855,6 +1855,73 @@ impl VapourustShell {
             UiAction::CancelUninstallGame => {
                 self.sound.play(UiSound::Back);
                 self.confirm_uninstall = None;
+            }
+            UiAction::ToggleSettingFlag { key, default } => {
+                self.sound.play(UiSound::Confirm);
+                let next = !self.settings.toggle_value(&key, default);
+                self.settings.toggles.insert(key, next);
+            }
+            UiAction::RunSettingAction { key, title } => {
+                self.sound.play(UiSound::Confirm);
+                match key.as_str() {
+                    "add_funds" => self.open_web_window(
+                        "Add Funds".to_string(),
+                        "https://store.steampowered.com/steamaccount/addfunds".to_string(),
+                        cx,
+                    ),
+                    "privacy_settings" => self.open_web_window(
+                        "Privacy Settings".to_string(),
+                        "https://steamcommunity.com/my/edit/settings".to_string(),
+                        cx,
+                    ),
+                    "account_details" => self.open_web_window(
+                        "Account Details".to_string(),
+                        "https://store.steampowered.com/account/".to_string(),
+                        cx,
+                    ),
+                    "backup_guard" | "deauthorize_devices" => self.open_web_window(
+                        title,
+                        "https://store.steampowered.com/twofactor/manage".to_string(),
+                        cx,
+                    ),
+                    "activate_product" => self.open_web_window(
+                        "Activate a Product".to_string(),
+                        "https://store.steampowered.com/account/registerkey".to_string(),
+                        cx,
+                    ),
+                    "controller_calibration" => {
+                        let pads = steam_launch::controller::scan_linux_gamepads();
+                        let msg = if pads.is_empty() {
+                            "No connected gamepads detected under /sys/class/input/js*.".to_string()
+                        } else {
+                            let names: Vec<String> = pads
+                                .iter()
+                                .map(|p| format!("{} ({})", p.name, p.device_path.display()))
+                                .collect();
+                            format!("Detected gamepads:\n{}", names.join("\n"))
+                        };
+                        self.notice = Some(("Controller Devices".to_string(), msg));
+                    }
+                    "clear_download_cache" => {
+                        for sub in ["artwork", "events", "achievements"] {
+                            let _ = std::fs::remove_dir_all(self.paths.cache_dir.join(sub));
+                        }
+                        self.achievements_cache.clear();
+                        self.status_toast =
+                            Some("Cleared local artwork and download cache.".to_string());
+                    }
+                    "delete_web_data" => {
+                        if let Some(home) = std::env::var_os("HOME") {
+                            let web_cache = std::path::PathBuf::from(home)
+                                .join(".local/share/vapourust/web_profile/WebKitCache");
+                            let _ = std::fs::remove_dir_all(web_cache);
+                        }
+                        self.status_toast = Some("Deleted web browser cache.".to_string());
+                    }
+                    _ => {
+                        self.status_toast = Some(format!("Updated {title}."));
+                    }
+                }
             }
             UiAction::SelectFriend(idx) => {
                 self.sound.play(UiSound::Nav);

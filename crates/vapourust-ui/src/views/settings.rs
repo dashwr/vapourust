@@ -100,6 +100,13 @@ pub struct SettingsState {
     pub fps_corner: usize,
     pub selected_drive: usize,
     pub drives: Vec<DriveInfo>,
+    pub toggles: std::collections::BTreeMap<String, bool>,
+}
+
+impl SettingsState {
+    pub fn toggle_value(&self, key: &str, default: bool) -> bool {
+        self.toggles.get(key).copied().unwrap_or(default)
+    }
 }
 
 impl Default for SettingsState {
@@ -130,6 +137,7 @@ impl Default for SettingsState {
                     app_count: 42,
                 },
             ],
+            toggles: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -232,10 +240,10 @@ pub fn render_settings(state: &SettingsState, colors: &ThemeColors, on_action: &
     let content = match state.active_section {
         SettingsSection::Account => render_account(colors, on_action),
         SettingsSection::FriendsAndChat => render_friends_and_chat(state, colors, on_action),
-        SettingsSection::Security => render_security(colors),
+        SettingsSection::Security => render_security(colors, on_action),
         SettingsSection::Interface => render_interface(state, colors, on_action),
-        SettingsSection::Library => render_library(colors, on_action),
-        SettingsSection::Downloads => render_downloads(colors),
+        SettingsSection::Library => render_library(state, colors, on_action),
+        SettingsSection::Downloads => render_downloads(state, colors, on_action),
         SettingsSection::Storage => render_storage(state, colors, on_action),
         SettingsSection::InGame => render_in_game(state, colors, on_action),
         SettingsSection::Accessibility => render_accessibility(state, colors, on_action),
@@ -318,41 +326,44 @@ fn info_row(label: &'static str, value: &'static str, colors: &ThemeColors) -> D
         )
 }
 
-fn unimplemented_bento_tile(
+fn interactive_bento_tile(
+    id: &'static str,
     icon: IconId,
     title: &'static str,
     subtitle: &'static str,
+    action: UiAction,
     colors: &ThemeColors,
-) -> Div {
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let on_click = on_action.clone();
     div()
+        .id(id)
         .p(px(16.0))
         .rounded(px(10.0))
         .bg(rgb(colors.bg_surface))
-        .opacity(0.45)
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            on_click(action.clone(), win, cx);
+        })
         .flex()
         .flex_col()
         .items_center()
         .gap(px(8.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon_svg(icon, 22.0, colors.text_muted))
-                .child(icon_svg(IconId::AlertTriangle, 14.0, colors.text_muted)),
-        )
+        .child(icon_svg(icon, 22.0, colors.accent))
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(colors.text_muted))
+                .text_color(rgb(colors.text_primary))
                 .child(title),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(colors.text_muted))
+                .text_color(rgb(colors.text_secondary))
                 .child(subtitle),
         )
 }
@@ -440,23 +451,41 @@ fn render_account(colors: &ThemeColors, on_action: &OnAction) -> Div {
                 .flex()
                 .flex_row()
                 .gap(px(12.0))
-                .child(div().flex_1().child(unimplemented_bento_tile(
+                .child(div().flex_1().child(interactive_bento_tile(
+                    "acct-add-funds",
                     IconId::CreditCard,
                     "Add Funds",
                     "Manage wallet balance",
+                    UiAction::RunSettingAction {
+                        key: "add_funds".to_string(),
+                        title: "Add Funds".to_string(),
+                    },
                     colors,
+                    on_action,
                 )))
-                .child(div().flex_1().child(unimplemented_bento_tile(
+                .child(div().flex_1().child(interactive_bento_tile(
+                    "acct-privacy",
                     IconId::EyeOff,
                     "Privacy Settings",
                     "Profile and game visibility",
+                    UiAction::RunSettingAction {
+                        key: "privacy_settings".to_string(),
+                        title: "Privacy Settings".to_string(),
+                    },
                     colors,
+                    on_action,
                 )))
-                .child(div().flex_1().child(unimplemented_bento_tile(
+                .child(div().flex_1().child(interactive_bento_tile(
+                    "acct-details",
                     IconId::Pencil,
                     "Account Details",
                     "Licenses and purchase history",
+                    UiAction::RunSettingAction {
+                        key: "account_details".to_string(),
+                        title: "Account Details".to_string(),
+                    },
                     colors,
+                    on_action,
                 ))),
         )
         // Account metadata rows
@@ -636,7 +665,7 @@ fn render_friends_and_chat(
         )
 }
 
-fn render_security(colors: &ThemeColors) -> Div {
+fn render_security(colors: &ThemeColors, on_action: &OnAction) -> Div {
     div()
         .flex()
         .flex_col()
@@ -698,8 +727,20 @@ fn render_security(colors: &ThemeColors) -> Div {
                 .flex()
                 .flex_row()
                 .gap(px(12.0))
-                .child(unimplemented_button("Backup Steam Guard Codes", colors))
-                .child(unimplemented_button("Deauthorize All Devices", colors)),
+                .child(interactive_button(
+                    "sec-backup-guard",
+                    "Backup Steam Guard Codes",
+                    "backup_guard",
+                    colors,
+                    on_action,
+                ))
+                .child(interactive_button(
+                    "sec-deauthorize",
+                    "Deauthorize All Devices",
+                    "deauthorize_devices",
+                    colors,
+                    on_action,
+                )),
         )
 }
 
@@ -874,29 +915,39 @@ fn render_controller(state: &SettingsState, colors: &ThemeColors, on_action: &On
                     }),
                 ),
         )
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "ctrl_xbox_input",
             "Enable Steam Input for Xbox controllers",
             Some("Use Steam Input configuration for Xbox gamepads."),
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "ctrl_generic_input",
             "Enable Steam Input for generic controllers",
             None,
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_action_row(
+        .child(interactive_action_row(
+            "ps_support",
             "PlayStation Controller Support",
             None,
             "Enabled in Games w/o Support",
             colors,
+            on_action,
         ))
-        .child(unimplemented_action_row(
+        .child(interactive_action_row(
+            "controller_calibration",
             "Calibration & Advanced Settings",
-            Some("Calibrate joysticks, gyro, and deadzones."),
-            "Open",
+            Some("Scan connected gamepads and inspect input devices."),
+            "Scan Devices",
             colors,
+            on_action,
         ))
 }
 
@@ -969,53 +1020,74 @@ fn render_in_game(state: &SettingsState, colors: &ThemeColors, on_action: &OnAct
         .flex_col()
         .gap(px(12.0))
         .child(section_header("In-Game", colors))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "ingame_overlay",
             "Enable the Steam Overlay while in-game",
             None,
             true,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "ingame_toolbar_list",
             "Show toolbar as list view",
             None,
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "ingame_restore_tabs",
             "Restore my previous browser tabs when starting a game",
             None,
             true,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "ingame_big_picture_overlay",
             "Use the Big Picture Overlay when using a controller",
             None,
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "ingame_scale_overlay",
             "Scale Steam Overlay text and icons to match monitor settings",
             None,
             true,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_action_row(
+        .child(interactive_action_row(
+            "overlay_shortcut",
             "Overlay shortcut key(s)",
             None,
             "Shift+Tab",
             colors,
+            on_action,
         ))
-        .child(unimplemented_action_row(
+        .child(interactive_action_row(
+            "browser_home",
             "Web browser home page",
             None,
             "https://store.steampowered.com",
             colors,
+            on_action,
         ))
-        .child(unimplemented_action_row(
+        .child(interactive_action_row(
+            "delete_web_data",
             "Delete Web Browser Data",
-            Some("Delete all Steam browser cached files, cookies, and history?"),
+            Some("Delete all Steam browser cached files and web storage."),
             "Delete",
             colors,
+            on_action,
         ))
         .child(
             div()
@@ -1305,7 +1377,7 @@ fn render_accessibility(state: &SettingsState, colors: &ThemeColors, on_action: 
         )
 }
 
-fn render_library(colors: &ThemeColors, on_action: &OnAction) -> Div {
+fn render_library(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
     let on_store = on_action.clone();
     let display_sizes = ["Automatic", "Small", "Medium", "Large"];
     let mut size_bar = div()
@@ -1367,47 +1439,68 @@ fn render_library(colors: &ThemeColors, on_action: &OnAction) -> Div {
                 )
                 .child(size_bar),
         )
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "lib_low_bandwidth",
             "Low Bandwidth Mode",
             Some("Reduces bandwidth use by disabling features like auto-load of community content"),
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "lib_low_performance",
             "Low Performance Mode",
             Some("Improves library performance by disabling certain graphical improvements and transitions"),
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "lib_disable_community",
             "Disable Community Content",
             Some("Prevents the automatic load of community content when viewing game details"),
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "lib_show_icons",
             "Show game icons in the left column",
             None,
             true,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "lib_streamable_ready",
             "Ready to Play should include streamable games",
             None,
             true,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "lib_deck_compat",
             "Show Steam Deck compatibility information in library",
             None,
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "lib_family_copies",
             "Show number of copies in Steam Family library",
             None,
             true,
+            state,
             colors,
+            on_action,
         ))
         .child(
             div()
@@ -1416,8 +1509,20 @@ fn render_library(colors: &ThemeColors, on_action: &OnAction) -> Div {
                 .flex_row()
                 .flex_wrap()
                 .gap(px(10.0))
-                .child(unimplemented_button("Add a Non-Steam Game", colors))
-                .child(unimplemented_button("Activate a Product", colors))
+                .child(interactive_button(
+                    "lib-add-non-steam",
+                    "Add a Non-Steam Game",
+                    "add_non_steam_game",
+                    colors,
+                    on_action,
+                ))
+                .child(interactive_button(
+                    "lib-activate-product",
+                    "Activate a Product",
+                    "activate_product",
+                    colors,
+                    on_action,
+                ))
                 .child(
                     btn_secondary("settings-lib-store", "Browse the Steam Store", colors)
                         .on_click(move |_ev, win, cx| {
@@ -1427,62 +1532,86 @@ fn render_library(colors: &ThemeColors, on_action: &OnAction) -> Div {
         )
 }
 
-fn render_downloads(colors: &ThemeColors) -> Div {
+fn render_downloads(state: &SettingsState, colors: &ThemeColors, on_action: &OnAction) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(12.0))
         .child(section_header("Downloads", colors))
-        .child(unimplemented_action_row(
+        .child(interactive_action_row(
+            "download_region",
             "Download Region",
             Some("Select the closest download server region."),
             "Brazil - Sao Paulo",
             colors,
+            on_action,
         ))
-        .child(unimplemented_action_row(
+        .child(interactive_action_row(
+            "clear_download_cache",
             "Clear Download Cache",
             Some("Clearing the download cache can resolve issues downloading or starting apps."),
             "Clear Cache",
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "dl_limit_bandwidth",
             "Limit download bandwidth",
             None,
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "dl_during_gameplay",
             "Allow downloads during gameplay",
             None,
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "dl_throttle_streaming",
             "Throttle downloads while streaming",
             None,
             true,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "dl_bits_per_sec",
             "Display download rates in bits per second",
             None,
             false,
+            state,
             colors,
+            on_action,
         ))
-        .child(unimplemented_toggle_row(
+        .child(interactive_toggle_row(
+            "dl_shader_precaching",
             "Enable Shader Pre-caching",
             Some("Download pre-compiled GPU shaders for Vulkan titles."),
             true,
+            state,
             colors,
+            on_action,
         ))
 }
 
-fn unimplemented_toggle_row(
+fn interactive_toggle_row(
+    key: &'static str,
     title: &'static str,
     subtitle: Option<&'static str>,
-    visual_on: bool,
+    default_on: bool,
+    state: &SettingsState,
     colors: &ThemeColors,
-) -> Div {
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let is_on = state.toggle_value(key, default_on);
+    let on_toggle = on_action.clone();
     let mut left = div()
         .flex_1()
         .min_w_0()
@@ -1491,23 +1620,9 @@ fn unimplemented_toggle_row(
         .gap(px(3.0))
         .child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(div().flex_shrink_0().child(icon_svg(
-                    IconId::AlertTriangle,
-                    14.0,
-                    colors.text_muted,
-                )))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .text_color(rgb(colors.text_muted))
-                        .child(title),
-                ),
+                .text_sm()
+                .text_color(rgb(colors.text_primary))
+                .child(title),
         );
 
     if let Some(sub) = subtitle {
@@ -1519,50 +1634,48 @@ fn unimplemented_toggle_row(
         );
     }
 
-    let knob_bg = if visual_on {
-        colors.text_muted
-    } else {
-        colors.bg_elevated
-    };
-
-    let pill = div()
-        .w(px(36.0))
-        .h(px(20.0))
-        .rounded(px(999.0))
-        .p(px(2.0))
-        .bg(rgb(colors.bg_input))
-        .flex()
-        .items_center()
-        .justify_start()
-        .child(
-            div()
-                .w(px(16.0))
-                .h(px(16.0))
-                .rounded(px(999.0))
-                .bg(rgb(knob_bg)),
-        );
-
     div()
+        .id(SharedString::from(format!("setting-toggle-{key}")))
         .w_full()
         .p(px(14.0))
         .rounded(px(10.0))
         .bg(rgb(colors.bg_surface))
-        .opacity(0.45)
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            on_toggle(
+                UiAction::ToggleSettingFlag {
+                    key: key.to_string(),
+                    default: default_on,
+                },
+                win,
+                cx,
+            );
+        })
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
         .gap(px(12.0))
         .child(left)
-        .child(pill)
+        .child(toggle_switch(
+            SharedString::from(format!("setting-switch-{key}")),
+            is_on,
+            colors,
+        ))
 }
 
-fn unimplemented_action_row(
+fn interactive_action_row(
+    key: &'static str,
     title: &'static str,
     subtitle: Option<&'static str>,
     value_label: &'static str,
     colors: &ThemeColors,
-) -> Div {
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let on_click = on_action.clone();
     let mut left = div()
         .flex_1()
         .min_w_0()
@@ -1571,23 +1684,9 @@ fn unimplemented_action_row(
         .gap(px(3.0))
         .child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(div().flex_shrink_0().child(icon_svg(
-                    IconId::AlertTriangle,
-                    14.0,
-                    colors.text_muted,
-                )))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .text_color(rgb(colors.text_muted))
-                        .child(title),
-                ),
+                .text_sm()
+                .text_color(rgb(colors.text_primary))
+                .child(title),
         );
 
     if let Some(sub) = subtitle {
@@ -1600,11 +1699,25 @@ fn unimplemented_action_row(
     }
 
     div()
+        .id(SharedString::from(format!("setting-action-{key}")))
         .w_full()
         .p(px(14.0))
         .rounded(px(10.0))
         .bg(rgb(colors.bg_surface))
-        .opacity(0.45)
+        .border_1()
+        .border_color(rgb(colors.bg_surface_alt))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            on_click(
+                UiAction::RunSettingAction {
+                    key: key.to_string(),
+                    title: title.to_string(),
+                },
+                win,
+                cx,
+            );
+        })
         .flex()
         .flex_row()
         .items_center()
@@ -1616,30 +1729,51 @@ fn unimplemented_action_row(
                 .px(px(12.0))
                 .py(px(6.0))
                 .rounded(px(6.0))
-                .bg(rgb(colors.bg_input))
+                .bg(rgb(colors.bg_surface_alt))
                 .text_xs()
-                .text_color(rgb(colors.text_muted))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colors.text_primary))
                 .child(value_label),
         )
 }
 
-fn unimplemented_button(label: &'static str, colors: &ThemeColors) -> Div {
+fn interactive_button(
+    id: &'static str,
+    label: &'static str,
+    key: &'static str,
+    colors: &ThemeColors,
+    on_action: &OnAction,
+) -> gpui::Stateful<Div> {
+    let on_click = on_action.clone();
     div()
+        .id(id)
         .px(px(14.0))
         .py(px(8.0))
         .rounded(px(8.0))
-        .bg(rgb(colors.bg_surface))
-        .opacity(0.45)
+        .bg(rgb(colors.bg_surface_alt))
+        .border_1()
+        .border_color(rgb(colors.bg_elevated))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(colors.bg_elevated)))
+        .on_click(move |_ev, win, cx| {
+            on_click(
+                UiAction::RunSettingAction {
+                    key: key.to_string(),
+                    title: label.to_string(),
+                },
+                win,
+                cx,
+            );
+        })
         .flex()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(icon_svg(IconId::AlertTriangle, 13.0, colors.text_muted))
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(colors.text_muted))
+                .text_color(rgb(colors.text_primary))
                 .child(label),
         )
 }
