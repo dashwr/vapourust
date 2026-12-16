@@ -1211,6 +1211,26 @@ impl VapourustShell {
                             .unwrap_or_else(|| format!("App {app_id}"));
                         self.confirm_uninstall = Some((app_id, game_name));
                     }
+                    MenuAction::OpenScreenshots => {
+                        self.sound.play(UiSound::Confirm);
+                        let shots = self
+                            .steam_root
+                            .as_deref()
+                            .map(steam_launch::screenshots::scan_screenshots)
+                            .unwrap_or_default();
+                        let summary = if shots.is_empty() {
+                            "No local Steam screenshots found in userdata/*/760/remote/."
+                                .to_string()
+                        } else {
+                            let latest = &shots[0].file_path;
+                            format!(
+                                "Found {} local screenshots. Latest: {}",
+                                shots.len(),
+                                latest.display()
+                            )
+                        };
+                        self.notice = Some(("Screenshots".to_string(), summary));
+                    }
                     MenuAction::AttachImage => {
                         self.sound.play(UiSound::Confirm);
                         if let Some(friend) = self.roster.friends.get(self.friends.selected_idx) {
@@ -1348,11 +1368,22 @@ impl VapourustShell {
                                 self.status_toast =
                                     Some(format!("Launch spec ready for {game_name} (test mode)."));
                             } else {
-                                let spec = resolve_game_launch_spec(
+                                let mut spec = resolve_game_launch_spec(
                                     app_id,
                                     self.local_index.as_ref(),
                                     self.steam_root.as_deref(),
                                 );
+                                let overlay_env = steam_launch::overlay::build_overlay_env(
+                                    &steam_launch::overlay::OverlayConfig {
+                                        enabled: true,
+                                        fps_corner:
+                                            steam_launch::overlay::OverlayCorner::from_index(
+                                                self.settings.fps_corner,
+                                            ),
+                                        steam_root: self.steam_root.clone(),
+                                    },
+                                );
+                                spec.env.extend(overlay_env);
                                 match self.process_manager.launch(&spec) {
                                     Ok(()) => {
                                         self.status_toast = Some(format!("Running {game_name}..."));
