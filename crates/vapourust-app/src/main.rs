@@ -2034,23 +2034,33 @@ impl LoginWindow {
                 }
                 let init_paths = self.paths.clone();
                 let init_cfg = self.config.clone();
+                let win_handle = window.window_handle();
                 let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-                cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        window_decorations: Some(gpui::WindowDecorations::Client),
-                        titlebar: Some(gpui::TitlebarOptions {
-                            title: Some("vapourust".into()),
-                            appears_transparent: true,
-                            ..Default::default()
-                        }),
-                        app_id: Some("vapourust".to_string()),
-                        ..Default::default()
-                    },
-                    move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
-                )
+                cx.spawn(async move |_, cx| {
+                    if cx
+                        .open_window(
+                            WindowOptions {
+                                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                                window_decorations: Some(gpui::WindowDecorations::Client),
+                                titlebar: Some(gpui::TitlebarOptions {
+                                    title: Some("vapourust".into()),
+                                    appears_transparent: true,
+                                    ..Default::default()
+                                }),
+                                app_id: Some("vapourust".to_string()),
+                                ..Default::default()
+                            },
+                            move |_, cx| cx.new(|_| VapourustShell::new(init_paths, init_cfg)),
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        let _ = win_handle.update(cx, |_, window, _| {
+                            window.remove_window();
+                        });
+                    }
+                })
                 .detach();
-                window.remove_window();
             }
             UiAction::CloseLogin => {
                 window.remove_window();
